@@ -26,11 +26,14 @@ KEYS = [(0.0, 0, 20, 1250), (1.2, 472, -118, 1500), (2.4, 453, -154, 1800),
 PATH = plane.Path3(KEYS)
 TOP_F, TOP_UP = np.array([0.0, -0.97, -0.24]), np.array([0.0, 0.24, -0.97])
 # where each scrap waits before the plane sweeps it up (stage x, y, depth) and its slot behind
-HOME = dict(feishu=(236, 330, 1500), zoom=(1690, 850, 1450), calendar=(250, 860, 1550),
-            github=(1700, 360, 1650), notion=(1010, 960, 1500), gmail=(170, 600, 1700))
-SLOT = dict(feishu=0.55, zoom=0.93, calendar=1.31, github=1.69, notion=2.07, gmail=2.45)
+HOME = dict(wechat=(236, 300, 1500), wecom=(1690, 300, 1550), feishu=(150, 570, 1650),
+            zoom=(1770, 600, 1450), calendar=(250, 860, 1550), github=(1700, 880, 1650),
+            notion=(1040, 965, 1500), gmail=(640, 975, 1700))
+SLOT = dict(wechat=0.5, zoom=0.8, wecom=1.1, feishu=1.4, calendar=1.7, github=2.0, notion=2.3,
+            gmail=2.6)
 SPAN = 3.0                         # beats of wake behind the plane
-PULL = dict(zoom=0.20, notion=0.42, feishu=0.64, calendar=0.86, github=1.08, gmail=1.30)
+PULL = dict(zoom=0.20, notion=0.36, wechat=0.52, wecom=0.68, feishu=0.84, calendar=1.0,
+            github=1.16, gmail=1.32)
 
 
 def _kick(t):
@@ -125,7 +128,7 @@ def cargo(c, L, t, span=SPAN, intro=None, tail=None):
         home = _unproject(*HOME[key])
         pull = smooth(seg(t, PULL[key], PULL[key] + 0.95))
         slot = _tail(t - SLOT[key] * span / SPAN)
-        ang = math.radians((90 if i % 2 else -90) + (-28, 22, 30, -24, 16, -20)[i])
+        ang = math.radians((90 if i % 2 else -90) + (-28, 22, 30, -24, 16, -20, 26, -14)[i])
         wide = 150.0 * (1 + 2.6 * smooth(seg(t, 5.3, 6.45)))
         slot = slot + np.array([math.cos(ang), math.sin(ang), 0.0]) * wide
         items.append((float((home + (slot - home) * pull)[2]), key, home + (slot - home) * pull,
@@ -152,7 +155,7 @@ def cargo(c, L, t, span=SPAN, intro=None, tail=None):
             if 0 < hook < 1:
                 q = th.point(path, hook)
                 th.spark(c, q[0], q[1], 7, so.COLOR[key], 1 - hook * 0.6)
-        rot = (9, -7, 6, -10, 8, -6)[i] * pull
+        rot = (9, -7, 6, -10, 8, -6, 7, -9)[i] * pull
         so.mini(c, L, key, xy[0], xy[1], w=mix(330.0, 236.0, pull) * k,
                 rot=rot + (1 - pull) * (6 if i % 2 else -6), lit=0.5 + 0.5 * pull, t=t, shadow=0.0,
                 alpha=clamp(arrive * 3))
@@ -176,8 +179,8 @@ def view_a(c, L, t):
 
 # ---------------------------------------------------------------- the wings open onto Work
 BUBBLE = dict(left=((L_PANE[0] + L_PANE[1]) / 2 + 60, 318.0), right=((R_PANE[0] + R_PANE[1]) / 2 + 60, 318.0))
-SIDE = dict(feishu="left", calendar="left", notion="left", zoom="right", github="right",
-            gmail="right")
+SIDE = dict(wechat="left", feishu="left", calendar="left", notion="left", wecom="right",
+            zoom="right", github="right", gmail="right")
 
 
 def doors(c, L, t):
@@ -212,18 +215,19 @@ def doors(c, L, t):
     for i, key in enumerate(so.ORDER):
         side = SIDE[key]
         t1 = 7.5 if side == "left" else 7.75
-        t0 = t1 - 0.62 - 0.07 * (i % 3)
+        j = [q for q in so.ORDER if SIDE[q] == side].index(key)
+        t0 = t1 - 0.62 - 0.06 * j
         if not t0 <= t < t1:
             continue
         v = seg(t, t0, t1)
         e = eo(v, 2.4)
         bx, by = pose.pt(*BUBBLE[side])
-        x0 = bx + ((-420, 60, 380)[i % 3]) * (1 if side == "left" else -1) + (-160 if side == "left" else 160)
+        x0 = bx + (-470, -150, 150, 430)[j] * (1 if side == "left" else -1) + (-120 if side == "left" else 120)
         x, y = mix(x0, bx, e), mix(H + 180, by, e)
         path = th.spline([(x0, H + 60), (mix(x0, bx, 0.5), mix(H, by, 0.35)), (x, y)], 60)
         th.strand(c, path, so.KIND[key], so.COLOR[key], width=12.0, alpha=0.9 * (1 - v ** 3),
                   t=beat_f(t) * 5.0, stroke=2.0, fade=(0.0, 1.0))
-        so.mini(c, L, key, x, y, w=300.0 * (1 - 0.82 * e), rot=(8, -6, 5)[i % 3] * (1 - e),
+        so.mini(c, L, key, x, y, w=290.0 * (1 - 0.82 * e), rot=(8, -6, 5, -7)[j] * (1 - e),
                 lit=1.0, t=t, shadow=0.0, alpha=1 - v ** 4)
     for side, t1 in (("left", 7.5), ("right", 7.75)):
         if t1 <= t < t1 + 0.5:

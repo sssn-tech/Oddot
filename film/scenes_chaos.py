@@ -9,7 +9,7 @@ import threads as th
 from core import H, W, Headline, beat_f, clamp, eo, fill, land, mix, rect, seg, smooth, text
 
 FRAG = dict(cx=W / 2, cy=652.0)
-SCALE = dict(feishu=1.42, zoom=1.46, calendar=1.30, github=1.32, notion=1.32, gmail=1.40)
+SCALE = dict(wechat=1.34, wecom=1.36, feishu=1.42, zoom=1.46, calendar=1.30, github=1.32, notion=1.32, gmail=1.40)
 TAG_Y = 152.0
 
 
@@ -21,12 +21,14 @@ def anchor(L, key):
               + L["f_size"] * 1.5 for r in L["f_chat"]]
         t = text(m, L["f_size"], 500)
         return (-(max(ws) + 96) / 2 + 96 + t.ink[2] - t.ink[0] + L["f_size"] * 1.5, -168.0)
-    return dict(zoom=(486.0, 34.0), calendar=(302.0, 56.0), github=(500.0, 20.0),
+    return dict(wechat=(196.0, -40.0), wecom=(470.0, -30.0), zoom=(486.0, 34.0), calendar=(302.0, 56.0), github=(500.0, 20.0),
                 notion=(500.0, -40.0), gmail=(-30.0, 96.0))[key]
 
 
 # Each loose thread wanders off the stage a different way (offsets from its anchor, in px).
 _LEAVE = dict(
+    wechat=[(150, -60), (380, -250), (800, -380), (1500, -560)],
+    wecom=[(140, 50), (360, 210), (800, 130), (1500, 360)],
     feishu=[(170, -40), (420, -230), (900, -330), (1500, -560)],
     zoom=[(180, 0), (520, 26), (900, -22), (1500, 10)],
     calendar=[(120, 110), (260, 330), (520, 420), (1500, 620)],
@@ -36,7 +38,7 @@ _LEAVE = dict(
 )
 
 
-_GRAIN = dict(feishu=22.0, zoom=40.0, calendar=22.0, github=24.0, notion=26.0, gmail=20.0)
+_GRAIN = dict(wechat=18.0, wecom=22.0, feishu=22.0, zoom=40.0, calendar=22.0, github=24.0, notion=26.0, gmail=20.0)
 
 
 def loose(c, L, key, b, *, cx, cy, scale, alpha=1.0):
@@ -62,8 +64,8 @@ def s_source(c, b, L, key="feishu", quick=False):
 
 
 # Macro crops: (key, focus point in design space, scale, drift direction).
-_MACRO = [("feishu", None, 2.45, (-1, 0)), ("zoom", (330.0, 34.0), 3.3, (1, 0)),
-          ("calendar", (196.0, 56.0), 3.7, (0, -1)), ("github", (-150.0, 86.0), 2.7, (-1, 0))]
+_MACRO = [("wechat", (20.0, 40.0), 3.1, (-1, 0)), ("wecom", (-110.0, -30.0), 2.5, (1, 0)),
+          ("zoom", (330.0, 34.0), 3.3, (1, 0)), ("github", (-150.0, 86.0), 2.7, (-1, 0))]
 
 
 def s_macro(c, b, L, i=0):
@@ -86,17 +88,18 @@ def s_macro(c, b, L, i=0):
 # ------------------------------------------------------------------ the pile-up
 # (key, x, y, width, rotation, beat in, entry offset)
 PILE = [
-    ("zoom", 118, 566, 310, -8, 0.5, (-200, 0)), ("feishu", 1806, 552, 310, 7, 1.0, (200, 0)),
-    ("gmail", 668, 74, 290, 6, 1.5, (0, -160)), ("calendar", 1290, 1012, 310, -6, 2.0, (0, 170)),
-    ("notion", 1352, 62, 280, -5, 2.5, (0, -150)), ("github", 590, 1030, 300, 5, 3.0, (0, 160)),
-    ("feishu", 322, 262, 430, -6, 0.0, (-300, -160)), ("zoom", 1004, 214, 392, 3, 0.0, (0, -280)),
-    ("calendar", 1612, 286, 420, 5, 0.0, (300, -170)), ("github", 304, 842, 420, 4, 0.0, (-300, 170)),
-    ("notion", 936, 880, 396, -3, 0.0, (0, 280)), ("gmail", 1604, 824, 436, -5, 0.0, (300, 170)),
+    ("wecom", 118, 566, 310, -8, 0.5, (-200, 0)), ("wechat", 1806, 552, 310, 7, 1.0, (200, 0)),
+    ("gmail", 520, 60, 280, 6, 1.5, (0, -160)), ("calendar", 1420, 1030, 300, -6, 2.0, (0, 170)),
+    ("notion", 1440, 52, 270, -5, 2.5, (0, -150)), ("zoom", 500, 1040, 290, 5, 3.0, (0, 160)),
+    ("wechat", 292, 252, 404, -6, 0.0, (-300, -160)), ("zoom", 752, 196, 372, 3, 0.0, (0, -280)),
+    ("wecom", 1196, 250, 392, -3, 0.0, (0, -280)), ("calendar", 1640, 236, 400, 5, 0.0, (300, -170)),
+    ("github", 280, 846, 400, 4, 0.0, (-300, 170)), ("feishu", 742, 898, 380, -4, 0.0, (0, 280)),
+    ("notion", 1196, 852, 384, 3, 0.0, (0, 280)), ("gmail", 1650, 872, 410, -5, 0.0, (300, 170)),
 ]
 _RNG = np.random.default_rng(11)
 # (card index, three knots in the middle of the stage, the card it runs to, extra delay)
 _THREADS = []
-for _n in list(range(len(PILE))) + list(range(6, 12)):
+for _n in list(range(len(PILE))) + list(range(6, 14)):
     _knots = [(float(_RNG.uniform(460, 1460)), float(_RNG.uniform(360, 720))) for _ in range(3)]
     _end = int(_RNG.integers(0, len(PILE)))
     _THREADS.append((_n, _knots, _end if _end != _n else (_n + 5) % len(PILE),

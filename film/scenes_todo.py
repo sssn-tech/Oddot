@@ -60,16 +60,9 @@ def s_todos(c, b, L, glide_b=2.8):
         h = mix(h, end - top, eo(ramp(b, float(i), 9), 4))
     _todo_plate(c, img, pose, h)
     pr, pa = pop(b, 2.5, 11)
-    if pa > 0:
-        x0, x1 = DATE[L["code"]]
-        ax, ay = pose.pt(x0, 505)
-        bx, _ = pose.pt(x1, 505)
-        pen = stroke((255, 255, 255), 3.0, pa)
-        pen.setShader(accent_shader(ax, bx))
-        pen.setStrokeCap(skia.Paint.kRound_Cap)
-        c.drawLine(ax, ay, mix(ax, bx, pr), ay, pen)
-        cx_, cy_ = pose.pt(x1 + 22, 491)
-        cap = L["from_audio"]
+    if pa > 0:      # why this one is first: what the recording gave away
+        cx_, cy_ = pose.pt(DATE[L["code"]][1] + 22, 491)
+        cap = L["todo_note"]
         size = 30 * k
         tw = text(cap, size, 520)
         w = tw.ink[2] - tw.ink[0]
@@ -98,7 +91,7 @@ def _heading(u):
     return v / np.linalg.norm(v)
 
 
-def s_tap(c, b, L, press_b=0.0, zoom_b=1.0, end_b=8.0, hook_b=2.0, hook_gap=0.5, title=True,
+def s_tap(c, b, L, press_b=0.0, zoom_b=0.5, end_b=4.0, hook_b=1.0, hook_gap=0.25, title=True,
           glide=0.0):
     """The press lands on the downbeat. The button's glyph folds up and rises while the six
     scraps hook on. The last frame is the first frame of the flight."""
@@ -142,5 +135,5 @@ def s_tap(c, b, L, press_b=0.0, zoom_b=1.0, end_b=8.0, hook_b=2.0, hook_gap=0.5,
         x, y = _pointer_at(pose, gp)
         away = smooth(seg(b, press_b + 0.35, press_b + 0.9))
         pointer(c, x + 90 * away, y + 120 * away, press=press)
-    if title and b < 2.2:
-        Headline(L["tap"], 92 * k, 300).draw(c, b, alpha=1 - smooth(seg(b, 1.75, 2.2)))
+    if title and b < 1.4:
+        Headline(L["tap"], 92 * k, 300).draw(c, b, alpha=1 - smooth(seg(b, 1.0, 1.4)))

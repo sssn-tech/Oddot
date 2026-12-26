@@ -28,6 +28,7 @@ ACCENT = [(63, 160, 255), (127, 123, 255), (180, 107, 255), (245, 148, 242)]
 # The six thread colours, all taken from the Prism ribbon.
 CYAN, SKY, PERI = (40, 220, 250), (63, 160, 255), (127, 123, 255)
 VIOLET, PINK, ICE = (180, 107, 255), (245, 148, 242), (232, 236, 255)
+MINT, ROYAL = (64, 226, 190), (92, 124, 255)
 PRISM = [CYAN, SKY, PERI, VIOLET, PINK, ICE]
 SURFACE, RAISED = (39, 39, 39), (48, 48, 48)
 CUBIC = skia.SamplingOptions(skia.CubicResampler.Mitchell())

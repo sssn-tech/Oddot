@@ -12,42 +12,13 @@ import threads as th
 from core import (GREY, H, PRISM, SKY, W, Headline, accent_shader, beat_f, clamp, draw_text, eo,
                   fill, glow, land, mix, pop, rect, seg, settle, smooth, stroke, text)
 
-LINES = [so.COLOR[k] for k in so.ORDER for _ in range(3)]   # three threads per source
-
-
-# ------------------------------------------------------------------ the time that was heard
-def s_heard(c, b, L):
-    """A punch-in on what the audio gave up: a deadline nobody typed."""
-    k = L["k"]
-    f = beat_f(b)
-    path = th.spline([(-40, 560), (W + 40, 560)], 90)
-    th.strand(c, path, "wave", SKY, width=74, alpha=0.5, t=f * 9.0, stroke=2.2, grain=1.6)
-    size = 252 * k
-    tt = text(L["heard"], size, 650)
-    l, _, r, _ = tt.ink
-    fit = min(1.0, 1540 / (r - l))
-    p = eo(clamp((f + 1) / 9), 4)
-    veil = fill((0, 0, 0), 0.82)
-    veil.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 50))
-    w2 = (r - l) * fit / 2
-    c.drawRect(rect(W / 2 - w2 - 40, 560 - size * 0.5, W / 2 + w2 + 40, 560 + size * 0.5), veil)
-    draw_text(c, L["heard"], size, W / 2, 560, weight=650, shader=accent_shader(l, r),
-              scale=fit * (1 + 0.12 * (1 - p)), alpha=clamp((f + 2.5) / 3))
-    pr, pa = pop(b, 0.5, 10)
-    if pa > 0:
-        cap = L["from_audio"]
-        tc = text(cap, 46 * k, 500)
-        wc = tc.ink[2] - tc.ink[0]
-        x0 = W / 2 - (64 + 20 + wc) / 2
-        y = 792 + (1 - pr) * 14
-        so.icon(c, L, "zoom", x0 + 32, y, 64, pa)
-        draw_text(c, cap, 46 * k, x0 + 84, y, weight=500, color=GREY, alpha=pa, align=0)
+LINES = [so.COLOR[k] for k in so.ORDER for _ in range(2)]   # two threads per source
 
 
 # ------------------------------------------------------------------ the loom
 ORB = (884.0, 600.0)
 ORB_R = 118.0
-ROW_Y = [300 + 120 * i for i in range(6)]
+ROW_Y = [258 + 96 * i for i in range(8)]
 
 
 def _in_path(i, taut):
@@ -78,7 +49,7 @@ def s_weave(c, b, L, taut_b=2.0, groups=None):
         q = th.point(path, u)
         th.spark(c, q[0], q[1], 4.5, so.COLOR[key], 0.8 * math.sin(u * math.pi))
         sc, al = land(b - 0.08 * i, nframes=9, amount=0.05)
-        so.pill(c, L, key, 120, ROW_Y[i], h=78 * sc, alpha=al if b >= 0.08 * i else 0.0,
+        so.pill(c, L, key, 120, ROW_Y[i], h=66 * sc, alpha=al if b >= 0.08 * i else 0.0,
                 lit=0.35 + 0.65 * taut, align=0.0)
     # the single ribbon that leaves
     head = eo(clamp((f + 2) / 30), 2.2)
@@ -110,8 +81,8 @@ def s_weave(c, b, L, taut_b=2.0, groups=None):
 
 # ------------------------------------------------------------------ the context, lined up
 SPINE_X = 404.0
-HEAD_Y = 292.0
-FACT_Y = [414 + 104 * i for i in range(6)]
+HEAD_Y = 290.0
+FACT_Y = [394 + 80 * i for i in range(8)]
 
 
 def spine(c, b, y0=-60.0, y1=H + 60.0, alpha=1.0, x=SPINE_X, head=1.0):
@@ -133,7 +104,7 @@ def s_context(c, b, L):
     draw_text(c, L["project"], 84 * k, SPINE_X + 74, HEAD_Y, weight=650, align=0,
               shader=accent_shader(l, r), alpha=pa, dy=(1 - pr) * 16)
     for i, key in enumerate(so.ORDER):
-        b0 = 0.5 + 0.5 * i
+        b0 = 0.5 + 0.25 * i
         ff = beat_f(b - b0)
         if ff < -0.5:
             continue
@@ -148,7 +119,7 @@ def s_context(c, b, L):
         c.save()
         c.clipRect(rect(SPINE_X + 8, y - 60, SPINE_X + 8 + (W - SPINE_X) * p, y + 60), True)
         dx = (1 - p) * -90
-        so.icon(c, L, key, SPINE_X + 112 + dx, y, 70, a)
-        draw_text(c, L["src"][key][2], 58 * k, SPINE_X + 170 + dx, y, weight=520, align=0, alpha=a)
+        so.icon(c, L, key, SPINE_X + 106 + dx, y, 58, a)
+        draw_text(c, L["src"][key][2], 48 * k, SPINE_X + 156 + dx, y, weight=520, align=0, alpha=a)
         c.restore()
     Headline(L["context"], 88 * k, 146, accent=1).draw(c, b)

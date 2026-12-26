@@ -13,7 +13,7 @@ for spec in "main zh jarvis-promo-zh" "main en jarvis-promo-en" \
   set -- $spec
   echo "== $3 ($1, $2)"
   "$PY" film.py --cut "$1" --lang "$2" --out "work/$3.picture.mp4" 2> >(quiet)
-  "$PY" audio.py --cut "$1" --picture "work/$3.picture.mp4" --out "../deliverables/$3.mp4" \
+  "$PY" audio.py --cut "$1" --lang "$2" --picture "work/$3.picture.mp4" --out "../deliverables/$3.mp4" \
         --log "work/$3.cues.json" --matches "work/$3.matches.json" 2> >(quiet)
 done
 "$PY" verify.py ../deliverables/jarvis-promo-zh.mp4 ../deliverables/jarvis-promo-en.mp4 \

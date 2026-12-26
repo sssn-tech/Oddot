@@ -1,7 +1,8 @@
 """Threads: the one visual rule of the film.
 
-Every source is a strand with its own grain (dashes for chat, a waveform for raw audio, ticks
-for time, a branch for code, broken lines for notes, dots for mail). Jarvis twists them into one
+Every source is a strand with its own grain (tiles for pictures, a film strip for video, dashes
+for chat, a waveform for raw audio, ticks for time, a branch for code, broken lines for notes,
+dots for mail). Jarvis twists them into one
 ribbon of parallel contours, the stuff the Prism mark is made of.
 """
 import math
@@ -266,6 +267,24 @@ def strand(canvas, c, kind, rgb, *, width=14.0, alpha=1.0, fade=(1.0, 1.0), t=0.
         for j, k in enumerate((-0.78, -0.26, 0.26, 0.78)):
             canvas.drawPath(poly(off(k)), dashed(pats[j], -t * 0.5 + j * 37, stroke * 1.15,
                                                  skia.Paint.kButt_Cap))
+    elif kind == "tiles":    # a row of small pictures
+        canvas.drawPath(poly(off(0.0)), dashed([stroke * 5.2, stroke * 3.4], -t, stroke * 5.2,
+                                               skia.Paint.kButt_Cap))
+    elif kind == "film":     # two rails and their rungs: frames of a recording
+        pen = _pen(stroke * 0.9)
+        pen.setShader(sh)
+        for k in (-0.62, 0.62):
+            canvas.drawPath(poly(off(k)), pen)
+        rungs = skia.Path()
+        step = 17.0 * grain
+        d = t % step
+        while d < Ls[-1] - Ls[0]:
+            i = min(len(cs) - 1, int(np.searchsorted(Ls - Ls[0], d)))
+            a, b = cs[i] - ns[i] * width * 0.62, cs[i] + ns[i] * width * 0.62
+            rungs.moveTo(float(a[0]), float(a[1]))
+            rungs.lineTo(float(b[0]), float(b[1]))
+            d += step
+        canvas.drawPath(rungs, pen)
     else:                    # "dots": a route, like mail in transit
         for j, k in enumerate((-0.36, 0.36)):
             canvas.drawPath(poly(off(k)), dashed([0.1, 13], -t * 1.4 + j * 6.5, stroke * 1.9))

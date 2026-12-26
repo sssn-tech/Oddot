@@ -9,8 +9,9 @@ import math
 import numpy as np
 import skia
 
-from core import (CYAN, GREY, ICE, MONO, PERI, PINK, RAISED, SKY, VIOLET, WHITE, clamp, draw_text,
-                  fill, lerp_rgb, panel, pop, rect, rrect, settle, stroke, text, baseline_for)
+from core import (CYAN, GREY, ICE, MINT, MONO, PERI, PINK, RAISED, ROYAL, SKY, VIOLET, WHITE,
+                  clamp, draw_text, fill, lerp_rgb, panel, pop, rect, rrect, settle, stroke, text,
+                  baseline_for, mix)
 
 DIM = (168, 168, 174)
 INK = (22, 22, 24)
@@ -235,4 +236,112 @@ def mail(c, L, p, a=1.0, hi=0.0):
     c.restore()
 
 
-DRAW = {"feishu": chat, "zoom": wave, "calendar": cal, "github": pr, "notion": note, "gmail": mail}
+# ------------------------------------------------------------------ WeChat: a picture
+def sketch(c, cx, cy, u, a=1.0, ask=True):
+    """A whiteboard sketch, photographed: three bars, and one of them circled."""
+    ink = stroke((44, 48, 56), 1.7 * u, a)
+    ink.setStrokeCap(skia.Paint.kRound_Cap)
+    ink.setStrokeJoin(skia.Paint.kRound_Join)
+    red = stroke((232, 72, 66), 1.9 * u, a)
+    red.setStrokeCap(skia.Paint.kRound_Cap)
+
+    def pt(x, y):
+        return cx + x * u, cy + y * u
+
+    c.drawLine(*pt(-42, 23), *pt(43, 22), ink)
+    for x, hgt, lean in ((-29, 22, 0.8), (-7, 32, -0.6), (15, 13, 0.5)):
+        b = skia.Path()
+        b.moveTo(*pt(x, 22))
+        b.lineTo(*pt(x + lean, 22 - hgt))
+        b.lineTo(*pt(x + 14 + lean, 22.6 - hgt))
+        b.lineTo(*pt(x + 14.4, 22))
+        c.drawPath(b, ink)
+    w = skia.Path()
+    w.moveTo(*pt(-42, -25))
+    for i in range(1, 9):
+        w.lineTo(*pt(-42 + i * 4.6, -25 + (1.6 if i % 2 else -1.6)))
+    c.drawPath(w, ink)
+    c.drawOval(rect(*pt(8, -2), *pt(38, 30)), red)
+    if ask:
+        draw_text(c, "?", 13 * u, cx + 41 * u, cy - 8 * u, weight=650, color=(232, 72, 66), alpha=a)
+
+
+def image(c, L, p, a=1.0, hi=0.0):
+    """A photo sent in a chat: no text to search, only a picture to look at."""
+    name, ini, msg = L["f_img"]
+    pr, al = pop(p, 0.0, 10)
+    c.drawCircle(-436, -196, 34, fill(lerp_rgb(MINT, (20, 20, 22), 0.35), al * a))
+    draw_text(c, ini, 30, -436, -196, weight=600, alpha=al * a)
+    draw_text(c, name, 25, -384, -246, weight=500, color=GREY, alpha=al * a, align=0)
+    c.save()
+    _grow(c, pr, -384, -30)
+    c.drawRRect(rrect(-384, -222, 196, 148, 28), fill((233, 236, 239), al * a))
+    sketch(c, -94, -34, 4.5, al * a)
+    c.drawRRect(rrect(132, -208, 182, -168, 10), fill((0, 0, 0), 0.34 * al * a))   # photo badge
+    m = skia.Path()
+    m.moveTo(140, -176); m.lineTo(152, -192); m.lineTo(160, -183); m.lineTo(166, -189); m.lineTo(174, -176)
+    m.close()
+    c.drawPath(m, fill(WHITE, al * a))
+    c.restore()
+    fr_, fa = pop(p, 0.5, 9)       # where the eye is meant to go
+    if fa > 0:
+        l, t, r, b = -66 - 14 * (1 - fr_), -52 - 14 * (1 - fr_), 92 + 14 * (1 - fr_), 110 + 14 * (1 - fr_)
+        pen = stroke(MINT, 4.0, fa * a)
+        pen.setStrokeCap(skia.Paint.kRound_Cap)
+        for x, y, dx, dy in ((l, t, 1, 1), (r, t, -1, 1), (l, b, 1, -1), (r, b, -1, -1)):
+            c.drawLine(x, y, x + 30 * dx, y, pen)
+            c.drawLine(x, y, x, y + 30 * dy, pen)
+    tr_, ta = pop(p, 1.0, 10)
+    size = L["f_img_size"]
+    t = text(msg, size, 500)
+    w = t.ink[2] - t.ink[0] + size * 1.5
+    c.save()
+    _grow(c, tr_, -384, 214)
+    c.drawRRect(rrect(-384, 214 - size, -384 + w, 214 + size, size * 0.68), fill(RAISED, ta * a))
+    draw_text(c, msg, size, -384 + size * 0.75, 214, weight=500, alpha=ta * a, align=0)
+    c.restore()
+
+
+# ------------------------------------------------------------------ WeCom: a video
+def video(c, L, p, a=1.0, hi=0.0):
+    """A screen recording: frames, a clock, a scrubber. Nothing in it is written down."""
+    l, t, r, b = -470.0, -238.0, 250.0, 167.0
+    c.drawRRect(rrect(l, t, r, b, 24), fill((16, 18, 26), a))
+    c.drawRRect(rrect(l, t, r, b, 24), stroke((255, 255, 255), 1.4, 0.12 * a))
+    for j, hgt in enumerate((96, 150, 64)):          # what is on the recorded screen
+        x = l + 150 + j * 150
+        c.drawRRect(rrect(x, b - 86 - hgt, x + 92, b - 86, 10), fill((46, 50, 64), a))
+    c.drawRRect(rrect(l + 40, t + 76, l + 330, t + 98, 8), fill((46, 50, 64), a))
+    c.drawRRect(rrect(l + 26, t + 22, l + 172, t + 62, 20), fill((0, 0, 0), 0.5 * a))
+    c.drawCircle(l + 46, t + 42, 7, fill((255, 69, 58), a * (0.45 + 0.55 * ((p % 1.0) < 0.5))))
+    draw_text(c, L["f_vid_label"], 22, l + 62, t + 42, weight=560, alpha=a, align=0)
+    u = clamp(0.30 + 0.085 * p)
+    cur = skia.Path()                                   # the pointer someone moved while talking
+    x0, y0 = mix(l + 220, l + 520, clamp(p / 2)), mix(b - 150, b - 240, clamp(p / 2))
+    cur.moveTo(x0, y0); cur.lineTo(x0, y0 + 30); cur.lineTo(x0 + 8, y0 + 23); cur.lineTo(x0 + 21, y0 + 22)
+    cur.close()
+    c.drawPath(cur, fill(WHITE, a))
+    c.drawCircle((l + r) / 2, (t + b) / 2 - 16, 54, fill((255, 255, 255), 0.16 * a))
+    for dx in (-11, 9):
+        c.drawRRect(rrect((l + r) / 2 + dx, (t + b) / 2 - 38, (l + r) / 2 + dx + 12, (t + b) / 2 + 6, 4),
+                    fill(WHITE, 0.95 * a))
+    c.drawRRect(rrect(l + 30, b - 40, r - 236, b - 32, 4), fill((70, 72, 84), a))
+    c.drawRRect(rrect(l + 30, b - 40, mix(l + 30, r - 236, u), b - 32, 4), fill(ROYAL, a))
+    c.drawCircle(mix(l + 30, r - 236, u), b - 36, 10, fill(WHITE, a))
+    sec = int(42 + 4 * p)
+    draw_text(c, f"00:{sec:02d} / 02:18", 22, r - 28, b - 36, weight=400, color=DIM, alpha=a, align=1,
+              font=MONO)
+    for j in range(3):                                   # three frames pulled out of it
+        pr, al = pop(p, 0.25 + 0.25 * j, 9)
+        y = t + 6 + j * 136
+        c.save()
+        _grow(c, pr, 390, y + 60, 0.2)
+        c.drawRRect(rrect(292, y, 470, y + 120, 14), fill((22, 24, 34), al * a))
+        c.drawRRect(rrect(292, y, 470, y + 120, 14), stroke(ROYAL, 2.0, (0.9 if j == 1 else 0.3) * al * a))
+        for q, hgt in enumerate((30, 50, 22)):
+            hh = hgt * (0.6 + 0.4 * ((j + q) % 3) / 2)
+            c.drawRRect(rrect(318 + q * 46, y + 96 - hh, 348 + q * 46, y + 96, 5), fill((60, 66, 86), al * a))
+        c.restore()
+
+
+DRAW = {"wechat": image, "wecom": video, "feishu": chat, "zoom": wave, "calendar": cal, "github": pr, "notion": note, "gmail": mail}

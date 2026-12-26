@@ -4,22 +4,50 @@ import math
 import skia
 
 import fragments as fr
-from core import (CUBIC, CYAN, GREY, ICE, LINEAR, PERI, PINK, RAISED, SKY, SURFACE, VIOLET, clamp,
+from core import (CUBIC, CYAN, GREY, ICE, LINEAR, MINT, PERI, PINK, RAISED, ROOT, ROYAL, SKY, SURFACE, VIOLET, clamp,
                   draw_text, fill, image, lerp_rgb, panel, rect, rrect, stroke, text)
 
-ORDER = ["feishu", "zoom", "calendar", "github", "notion", "gmail"]
-COLOR = dict(feishu=CYAN, zoom=SKY, calendar=PERI, github=VIOLET, notion=ICE, gmail=PINK)
-KIND = dict(feishu="chat", zoom="wave", calendar="grid", github="branch", notion="text",
-            gmail="dots")
+ORDER = ["wechat", "wecom", "feishu", "zoom", "calendar", "github", "notion", "gmail"]
+COLOR = dict(wechat=MINT, wecom=ROYAL, feishu=CYAN, zoom=SKY, calendar=PERI, github=VIOLET,
+             notion=ICE, gmail=PINK)
+KIND = dict(wechat="tiles", wecom="film", feishu="chat", zoom="wave", calendar="grid",
+            github="branch", notion="text", gmail="dots")
 # Icon squares inside the real "Available connectors" capture (same in both languages).
 ICON_BOX = dict(feishu=(430, 210, 490, 270), notion=(918, 210, 978, 270),
                 gmail=(1405, 210, 1465, 270), calendar=(430, 458, 490, 518),
                 github=(918, 458, 978, 518), zoom=(918, 953, 978, 1013))
+AGENTS = ["codex", "claude", "gemini", "deepseek"]
+AGENT_NAME = dict(codex="Codex", claude="Claude", gemini="Gemini", deepseek="DeepSeek")
+_MARK = dict(codex="openai")     # the supplied OpenAI mark stands for Codex
+_PNG = {}
+
+
+def mark_png(name):
+    if name not in _PNG:
+        _PNG[name] = skia.Image.open(str(ROOT / "assets/icons" / f"{_MARK.get(name, name)}.png"))
+    return _PNG[name]
+
+
+def tile_icon(c, name, cx, cy, size, alpha=1.0, inset=0.17):
+    """A supplied 256 px brand mark on a white app tile."""
+    if alpha <= 0 or size < 2:
+        return
+    dst = rect(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2)
+    c.drawRRect(skia.RRect.MakeRectXY(dst, size * 0.225, size * 0.225), fill((250, 250, 252), alpha))
+    g = size * inset
+    p = skia.Paint(AntiAlias=True)
+    p.setAlphaf(clamp(alpha))
+    c.drawImageRect(mark_png(name), rect(0, 0, 256, 256),
+                    rect(dst.left() + g, dst.top() + g, dst.right() - g, dst.bottom() - g), LINEAR, p)
 
 
 def icon(c, L, key, cx, cy, size, alpha=1.0):
-    """The connector's real icon, cropped from the product's connector page."""
+    """The connector's icon: cropped from the product's connector page where it exists there,
+    otherwise the supplied brand mark on a tile (WeChat, WeCom)."""
     if alpha <= 0 or size < 2:
+        return
+    if key not in ICON_BOX:
+        tile_icon(c, key, cx, cy, size, alpha, inset=0.13)
         return
     img = image(f"{L['code']}-connectors")
     l, t, r, b = ICON_BOX[key]
@@ -77,7 +105,24 @@ def pill(c, L, key, cx, cy, *, h=64.0, alpha=1.0, lit=0.0, label=None, align=0.5
 def _body(c, key, L, x0, y0, w, h, a, t):
     """A simplified picture of the medium, in the source colour."""
     rgb = COLOR[key]
-    if key == "feishu":
+    if key == "wechat":      # a photo of a whiteboard sketch
+        c.drawRRect(rrect(x0, y0, x0 + w * 0.62, y0 + h, h * 0.1), fill((232, 235, 238), a))
+        fr.sketch(c, x0 + w * 0.31, y0 + h * 0.5, h * 0.0062, a)
+        c.drawRRect(rrect(x0 + w * 0.68, y0 + h * 0.2, x0 + w, y0 + h * 0.42, h * 0.11), fill((66, 66, 70), a))
+        c.drawRRect(rrect(x0 + w * 0.68, y0 + h * 0.56, x0 + w * 0.9, y0 + h * 0.78, h * 0.11), fill((66, 66, 70), a))
+    elif key == "wecom":     # a screen recording
+        c.drawRRect(rrect(x0, y0, x0 + w, y0 + h * 0.8, h * 0.09), fill((18, 20, 28), a))
+        tri = skia.Path()
+        tri.moveTo(x0 + w * 0.47, y0 + h * 0.24)
+        tri.lineTo(x0 + w * 0.47, y0 + h * 0.56)
+        tri.lineTo(x0 + w * 0.56, y0 + h * 0.4)
+        tri.close()
+        c.drawCircle(x0 + w * 0.5, y0 + h * 0.4, h * 0.27, fill((255, 255, 255), 0.14 * a))
+        c.drawPath(tri, fill((245, 245, 247), a))
+        u = 0.25 + 0.5 * ((t * 0.25) % 1.0)
+        c.drawRRect(rrect(x0, y0 + h * 0.9, x0 + w, y0 + h * 0.96, h * 0.03), fill((70, 70, 76), a))
+        c.drawRRect(rrect(x0, y0 + h * 0.9, x0 + w * u, y0 + h * 0.96, h * 0.03), fill(rgb, a))
+    elif key == "feishu":
         for i, (u, tint) in enumerate(((0.74, 0.0), (0.52, 0.0), (0.62, 0.0))):
             y = y0 + h * (0.12 + 0.31 * i)
             c.drawCircle(x0 + h * 0.11, y + h * 0.11, h * 0.1, fill(lerp_rgb(rgb, (20, 20, 22), 0.4), a))
