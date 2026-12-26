@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Jarvis promo films. Picture renderer and timelines.
+"""Jarvis promo films, v2. Timelines and the picture renderer.
 
   python film.py --cut main --lang en --out work/main-en.mp4
   python film.py --cut social --lang zh --still 0 120 480 --out work/stills
@@ -7,50 +7,14 @@
 import argparse
 import json
 import subprocess as sp
-from functools import partial
 from pathlib import Path
 
 import cv2
-import numpy as np
 import skia
 
-import core
 from core import BEAT, FPS, H, W, st, to_rgb
 from copy_deck import DECKS
-from scenes_a import s_connectors, s_dream, s_hook
-from scenes_b import (s_deadline, s_finished, s_handoff, s_match, s_pair, s_tap, s_todos,
-                      s_work)
-from scenes_c import s_end, s_review
-
-# (start beat, scene, [(fast window in local beats)])
-MAIN = [
-    (0, s_hook, []),
-    (8, s_connectors, []),
-    (16, s_dream, []),
-    (24, s_todos, []),
-    (28, s_deadline, [(1.0, 2.0)]),
-    (32, s_tap, [(2.9, 4.0)]),
-    (36, s_handoff, [(0.0, 0.4)]),
-    (40, s_work, [(0.0, 0.5)]),
-    (44, s_pair, []),
-    (48, s_match, [(1.0, 2.0)]),
-    (52, s_finished, []),
-    (56, s_review, []),
-    (64, s_end, []),
-]
-MAIN_SECONDS = 35.0
-
-SOCIAL = [
-    (0, partial(s_hook, short=True), []),
-    (8, s_todos, []),
-    (12, s_tap, [(2.9, 4.0)]),
-    (16, s_work, [(0.0, 0.5)]),
-    (20, partial(s_match, stop=True), [(1.0, 2.0)]),
-    (24, partial(s_end, step=1.0, rest=2.3), []),
-]
-SOCIAL_SECONDS = 15.0
-
-CUTS = {"main": (MAIN, MAIN_SECONDS), "social": (SOCIAL, SOCIAL_SECONDS)}
+from timeline import CUTS
 
 
 def beat_frame(b):
@@ -85,7 +49,10 @@ def make_scene(cut, lang):
         i = index(frame)
         s, _, fast = timeline[i]
         b = (t - starts[i] / FPS) / BEAT
-        return 12 if any(a <= b < z for a, z in fast) else 1
+        for a, z, *n in fast:
+            if a <= b < z:
+                return n[0] if n else 10
+        return 1
 
     return scene, samples, seconds, starts
 
@@ -123,8 +90,9 @@ def main():
     if a.still is not None:
         out = Path(a.out)
         out.mkdir(parents=True, exist_ok=True)
+        cuts = set(starts[1:])
         for f in a.still:
-            img = st.expose(scene, f, FPS, samples)
+            img = st.expose(scene, f, FPS, samples, 0.42, f in cuts)
             cv2.imwrite(str(out / f"{a.cut}-{a.lang}-{f:05d}.png"), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
         return
     out = Path(a.out)

@@ -4,3 +4,6 @@
   (`inter/LICENSE.txt`). https://github.com/rsms/inter
 - `NotoSansSC-VF.ttf` — Noto Sans SC (variable weight) by Google / Adobe, SIL Open Font License 1.1
   (`NotoSansSC-OFL.txt`). https://github.com/google/fonts/tree/main/ofl/notosanssc
+- `DejaVuSansMono.ttf` — DejaVu Sans Mono 2.37, Bitstream Vera license with public-domain changes
+  (`DejaVuSansMono-LICENSE.txt`). https://dejavu-fonts.github.io/ — used only for the code,
+  branch and timecode text inside the staged GitHub and Zoom fragments.

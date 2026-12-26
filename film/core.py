@@ -19,11 +19,17 @@ BPM = 128.0
 BEAT = 60.0 / BPM
 INTER = str(ROOT / "fonts/inter/InterVariable.ttf")
 NOTO = str(ROOT / "fonts/NotoSansSC-VF.ttf")
+MONO = str(ROOT / "fonts/DejaVuSansMono.ttf")
 
 WHITE = (245, 245, 247)
 GREY = (134, 134, 139)
 BLUE = (10, 132, 255)
 ACCENT = [(63, 160, 255), (127, 123, 255), (180, 107, 255), (245, 148, 242)]
+# The six thread colours, all taken from the Prism ribbon.
+CYAN, SKY, PERI = (40, 220, 250), (63, 160, 255), (127, 123, 255)
+VIOLET, PINK, ICE = (180, 107, 255), (245, 148, 242), (232, 236, 255)
+PRISM = [CYAN, SKY, PERI, VIOLET, PINK, ICE]
+SURFACE, RAISED = (39, 39, 39), (48, 48, 48)
 CUBIC = skia.SamplingOptions(skia.CubicResampler.Mitchell())
 LINEAR = skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear)
 
@@ -107,13 +113,14 @@ def _is_cjk(text, i):
     return False
 
 
-def _runs(text):
+def _runs(text, latin=None):
+    latin = latin or INTER
     out, cur, font, start = [], "", None, 0
     for i, ch in enumerate(text):
         if ch == " ":
-            f = font or INTER
+            f = font or latin
         else:
-            f = NOTO if _is_cjk(text, i) else INTER
+            f = NOTO if _is_cjk(text, i) else latin
         if font is None:
             font, start = f, i
         if f != font:
@@ -136,14 +143,17 @@ def _runs(text):
 class Text:
     """One shaped line. Mixed Latin (Inter) and CJK (Noto Sans SC) runs share a baseline."""
 
-    def __init__(self, text, size, weight=600, tracking=None):
+    def __init__(self, text, size, weight=600, tracking=None, font=None):
         self.text, self.size = text, size
         x = 0.0
         self.clusters = []
-        for font, sub, start in _runs(text):
+        for font, sub, start in _runs(text, font):
             if font == INTER:
                 axes = {"wght": weight, "opsz": 32 if size >= 28 else 14}
                 tr = (-0.022 if size >= 40 else -0.005) if tracking is None else tracking
+            elif font == MONO:
+                axes = None
+                tr = 0.0 if tracking is None else tracking
             else:
                 axes = {"wght": weight}
                 tr = 0.02 if tracking is None else tracking
@@ -170,9 +180,9 @@ class Text:
         return bb.left(), bb.top(), bb.right(), bb.bottom()
 
 
-@lru_cache(maxsize=512)
-def text(s, size, weight=600, tracking=None):
-    return Text(s, size, weight, tracking)
+@lru_cache(maxsize=2048)
+def text(s, size, weight=600, tracking=None, font=None):
+    return Text(s, size, weight, tracking, font)
 
 
 def baseline_for(cy, size):
@@ -181,11 +191,11 @@ def baseline_for(cy, size):
 
 
 def draw_text(c, s, size, cx, cy, *, weight=600, color=WHITE, alpha=1.0, align=0.5,
-              tracking=None, shader=None, blur=0.0, dy=0.0, scale=1.0):
+              tracking=None, shader=None, blur=0.0, dy=0.0, scale=1.0, font=None):
     """align 0.5 centres the visible ink on cx; 0 puts the ink's left edge on cx; 1 the right."""
-    if alpha <= 0:
+    if alpha <= 0 or not s.strip():
         return None
-    t = text(s, size, weight, tracking)
+    t = text(s, size, weight, tracking, font)
     l, _, r, _ = t.ink
     ox = cx - (l + (r - l) * align) * scale
     oy = baseline_for(cy, size * scale) + dy
@@ -386,118 +396,77 @@ def pointer(c, x, y, scale=2.3, press=0.0):
     c.restore()
 
 
-# ---------------------------------------------------------------- Prism mark
-# Geometry transcribed from the product's Orb.swift (Prism) and MakeIcon.swift.
-_OUTER = [117, 64, 131, 70, 137, 78, 151, 80, 189, 85, 211, 102, 210, 133, 209, 159, 192, 179,
-          167, 190, 143, 201, 109, 209, 84, 191, 69, 180, 61, 165, 63, 143, 65, 126, 70, 128,
-          62, 116, 48, 95, 63, 68, 83, 61, 95, 56, 107, 59]
-_HOOK = [137, 85, 148, 85, 155, 92, 155, 103, 155, 115, 155, 126, 155, 136, 155, 163, 137, 179,
-         113, 179, 95, 179, 80, 168, 77, 154, 74, 143, 79, 134, 89, 132, 102, 129, 105, 144,
-         113, 144, 119, 144, 119, 137, 119, 103, 119, 92, 126, 85]
-_ICON_STOPS = [(0.98, 0.93, 1), (0.67, 0.76, 1), (0.28, 0.87, 1), (0.81, 1, 1), (0.60, 0.74, 1),
-               (0.78, 0.90, 1), (1, 1, 1), (0.81, 0.69, 1), (0.98, 0.93, 1)]
-_BASE = [(0.13, 0.52, 1), (0.08, 0.88, 0.99), (0.32, 0.57, 1), (0.26, 0.21, 0.94)]
-
-
-def _c01(rgb, a=1.0):
-    return skia.Color(int(rgb[0] * 255), int(rgb[1] * 255), int(rgb[2] * 255), int(a * 255))
-
-
-@lru_cache(maxsize=4)
-def _prism_paths(t, n):
-    outer = [(_OUTER[i], _OUTER[i + 1]) for i in range(0, 48, 2)]
-    hook = [(_HOOK[i], _HOOK[i + 1]) for i in range(0, 48, 2)]
-    paths = []
-    for k in range(n + 1):
-        v = k / n
-        phase = 2 * math.pi * v
-        band = v * v * (3 - 2 * v)
-        knots = []
-        for i in range(24):
-            a, b = hook[i], outer[i]
-            theta = i / 24 * 2 * math.pi
-            blend = band + math.sin(v * math.pi) * 0.13 * math.sin(theta * 2 + phase + t)
-            twist = math.sin(v * math.pi) * 0.157 * math.sin(phase + theta + t)
-            px = (a[0] + blend * (b[0] - a[0]) - 122) / 85
-            py = (a[1] + blend * (b[1] - a[1]) - 132) / 85
-            al = -0.115 * band
-            knots.append((px * math.cos(al) - (twist + math.sin(al)) * py,
-                          py * math.cos(al) + (twist + math.sin(al)) * px))
-        p = skia.Path()
-        p.moveTo(*knots[0])
-        for i in range(1, 24, 3):
-            p.cubicTo(*knots[i], *knots[i + 1], *knots[(i + 2) % 24])
-        p.close()
-        paths.append(p)
-    return paths
-
-
-def prism(c, cx, cy, radius, *, reveal=1.0, alpha=1.0, t=1.05, n=68):
-    """The app-icon variant of the Prism ribbon. reveal grows it from the inner hook outward."""
-    paths = _prism_paths(t, n)
-    c.save()
-    c.translate(cx, cy)
-    c.scale(radius, radius)
-    glow = skia.Paint(AntiAlias=True)
-    glow.setShader(skia.GradientShader.MakeRadial(
-        (0, 0), 1.0,
-        [_c01((1, 1, 1), 0.03), _c01(_BASE[1], 0.08), _c01(_BASE[3], 0.16), _c01((0, 0, 0), 0)],
-        [0.23, 0.49, 0.74, 1.0]))
-    glow.setAlphaf(clamp(alpha * reveal))
-    c.drawCircle(0, 0, 1, glow)
-    stops = [_c01(s) for s in _ICON_STOPS]
-    glint = [_c01((1, 1, 1), 0), _c01((1, 1, 1)), _c01((1, 1, 1), 0), _c01((1, 1, 1), 0.07),
-             _c01((1, 1, 1)), _c01((1, 1, 1), 0), _c01((1, 1, 1), 0)]
-    shown = reveal * n
-    for k, path in enumerate(paths):
-        vis = clamp(shown - k + 1)
-        if vis <= 0:
-            break
-        v = k / n
-        phase = 2 * math.pi * v
-        sheen = 0.5 + 0.5 * math.cos(phase * 2.25 - t * 0.65)
-        turn = 0.20 * math.sin(t) + 0.35 * math.sin(phase - 1.2) + v * 0.36
-        p = skia.Paint(AntiAlias=True)
-        p.setStyle(skia.Paint.kStroke_Style)
-        p.setStrokeWidth(1.58 / n + 0.009)
-        p.setShader(skia.GradientShader.MakeSweep(0, 0, stops).makeWithLocalMatrix(
-            skia.Matrix.RotateRad(turn)))
-        p.setAlphaf(clamp((0.36 + 0.12 * sheen) * alpha * vis))
-        c.drawPath(path, p)
-        if k % 4 == 0 or k == n:
-            g = skia.Paint(AntiAlias=True)
-            g.setStyle(skia.Paint.kStroke_Style)
-            g.setStrokeWidth(0.013 + 0.009 * sheen)
-            g.setShader(skia.GradientShader.MakeSweep(0, 0, glint).makeWithLocalMatrix(
-                skia.Matrix.RotateRad(t * 0.56 + v * 2.15)))
-            g.setAlphaf(clamp(0.71 * (0.57 + 0.43 * sheen) * alpha * vis))
-            c.drawPath(path, g)
-        if k in (0, n, n // 3, n * 4 // 5):
-            wpaint = stroke((255, 255, 255), 0.008, 0.53 * alpha * vis)
-            c.drawPath(path, wpaint)
-    c.restore()
-
-
-def app_icon(c, cx, cy, size, *, reveal=1.0, alpha=1.0, scale=1.0, t=1.05):
-    """App icon as built by MakeIcon.swift. size is the visible rounded square's edge."""
-    u = size * scale / 844.0  # one unit of the 1024 canvas
-    half = 422 * u
-    rr = rrect(cx - half, cy - half, cx + half, cy + half, 196 * u)
-    p = skia.Paint(AntiAlias=True)
-    p.setShader(skia.GradientShader.MakeLinear(
-        [(cx - half, cy - half), (cx + half, cy + half)],
-        [_c01((0.23, 0.36, 0.98)), _c01((0.30, 0.20, 0.91)), _c01((0.05, 0.09, 0.32))]))
-    p.setAlphaf(clamp(alpha))
-    c.drawRRect(rr, p)
-    inset = 3 * u
-    c.drawRRect(rrect(cx - half + inset, cy - half + inset, cx + half - inset, cy + half - inset,
-                      193 * u), stroke((255, 255, 255), 6 * u, 0.33 * alpha))
-    c.save()
-    c.clipRRect(rr, True)
-    prism(c, cx - 25 * u, cy + 18 * u, 0.48 * 710 * u, reveal=reveal, alpha=alpha,
-          t=round(t, 4))
-    c.restore()
-
-
 def to_rgb(surface):
     return np.ascontiguousarray(surface.toarray(colorType=skia.kRGBA_8888_ColorType)[:, :, :3])
+
+
+# ---------------------------------------------------------------- v2 helpers
+def smooth(p):
+    p = clamp(p)
+    return p * p * p * (p * (6 * p - 15) + 10)
+
+
+def seg(x, a, b):
+    """Linear 0..1 as x goes from a to b."""
+    return clamp((x - a) / (b - a)) if b != a else float(x >= b)
+
+
+def beat_f(b):
+    """Local beats to local frames."""
+    return b * BEAT * FPS
+
+
+def pop(b, b0, nframes=10, k=4):
+    """(progress, alpha) for an element that lands at beat b0."""
+    f = (b - b0) * BEAT * FPS
+    return eo(clamp((f + 1) / nframes), k), clamp((f + 2.5) / 3.0)
+
+
+def glow(c, x, y, r, rgb, a=1.0):
+    """Soft additive disc of light."""
+    if a <= 0.003 or r <= 0.5:
+        return
+    p = skia.Paint(AntiAlias=True)
+    p.setBlendMode(skia.BlendMode.kPlus)
+    p.setShader(skia.GradientShader.MakeRadial(
+        (x, y), r, [col(rgb, a), col(rgb, 0.42 * a), col(rgb, 0)], [0.0, 0.38, 1.0]))
+    c.drawCircle(x, y, r, p)
+
+
+def panel(c, l, t, r, b, rad, *, color=SURFACE, alpha=1.0, border=0.10, shadow=0.0):
+    """A dark product-style surface with a hairline edge."""
+    if alpha <= 0:
+        return
+    rr = rrect(l, t, r, b, rad)
+    if shadow > 0:
+        sh = fill((0, 0, 0), shadow * alpha)
+        sh.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 22))
+        c.drawRRect(rrect(l, t + 14, r, b + 14, rad), sh)
+    c.drawRRect(rr, fill(color, alpha))
+    if border:
+        c.drawRRect(rr, stroke((255, 255, 255), 1.2, border * alpha))
+
+
+def chip(c, s, size, cx, cy, *, color=WHITE, bg=None, edge=None, alpha=1.0, weight=560,
+         pad=0.62, align=0.5, font=None, scale=1.0):
+    """A pill label. Returns its (left, top, right, bottom)."""
+    t = text(s, size, weight, None, font)
+    l, _, r, _ = t.ink
+    w = (r - l) * scale
+    h = size * 1.72 * scale
+    px = size * pad * scale
+    left = cx - (w + 2 * px) * align
+    box = (left, cy - h / 2, left + w + 2 * px, cy + h / 2)
+    if alpha <= 0:
+        return box
+    if bg is not None:
+        c.drawRRect(rrect(*box, h / 2), fill(bg, alpha))
+    if edge is not None:
+        c.drawRRect(rrect(*box, h / 2), stroke(edge, 1.4 * scale, 0.75 * alpha))
+    draw_text(c, s, size, left + px, cy, weight=weight, color=color, alpha=alpha, align=0.0,
+              font=font, scale=scale)
+    return box
+
+
+def lerp_rgb(a, b, p):
+    return tuple(a[i] + (b[i] - a[i]) * p for i in range(3))

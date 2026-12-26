@@ -5,6 +5,24 @@ import re
 import subprocess as sp
 import sys
 
+import numpy as np
+
+
+def still_tail(path, w, h, frames, look=240):
+    """How many of the last frames are identical to the very last one (decoded, 8-bit)."""
+    start = max(0, frames - look)
+    raw = sp.run(["ffmpeg", "-v", "error", "-i", path, "-vf", f"select=gte(n\\,{start}),scale=480:270",
+                  "-vsync", "0", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"],
+                 capture_output=True, check=True).stdout
+    a = np.frombuffer(raw, np.uint8).reshape(-1, 270, 480).astype(np.int16)
+    same = np.abs(a - a[-1]).max(axis=(1, 2)) <= 2
+    n = 0
+    for ok in same[::-1]:
+        if not ok:
+            break
+        n += 1
+    return n
+
 
 def probe(path):
     j = json.loads(sp.run(["ffprobe", "-v", "error", "-count_frames", "-show_streams",
@@ -18,16 +36,20 @@ def probe(path):
     lufs = float(re.search(r"I:\s+(-?[\d.]+) LUFS", tail).group(1))
     lra = float(re.search(r"LRA:\s+(-?[\d.]+) LU", tail).group(1))
     peak = float(re.search(r"Peak:\s+(-?[\d.]+) dBFS", tail).group(1))
+    frames = int(v["nb_read_frames"])
+    still = still_tail(path, v["width"], v["height"], frames)
     return {
         "file": path.split("/")[-1],
         "seconds": round(float(j["format"]["duration"]), 3),
         "size": f'{v["width"]}x{v["height"]}',
         "fps": v["avg_frame_rate"],
-        "frames_decoded": int(v["nb_read_frames"]),
+        "frames_decoded": frames,
         "video": f'{v["codec_name"]} {v["pix_fmt"]} {v.get("color_space")}/{v.get("color_transfer")}/'
                  f'{v.get("color_primaries")} {v.get("color_range")}',
         "audio": f'{a["codec_name"]} {a["sample_rate"]} Hz {a["channels"]}ch',
+        "start_offset_ms": round((float(a.get("start_time", 0)) - float(v.get("start_time", 0))) * 1000, 3),
         "integrated_lufs": lufs, "lra_lu": lra, "true_peak_dbtp": peak,
+        "still_tail_frames": still, "still_tail_seconds": round(still / 60.0, 3),
         "megabytes": round(int(j["format"]["size"]) / 1e6, 2),
     }
 
