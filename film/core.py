@@ -116,29 +116,18 @@ def _is_cjk(text, i):
 
 def _runs(text, latin=None):
     latin = latin or INTER
-    out, cur, font, start = [], "", None, 0
+    out, cur, font, start = [], "", "__init__", 0
     for i, ch in enumerate(text):
-        if ch == " ":
-            f = font or latin
-        else:
-            f = NOTO if _is_cjk(text, i) else latin
-        if font is None:
+        f = None if ch.isspace() else (NOTO if _is_cjk(text, i) else latin)
+        if font == "__init__":
             font, start = f, i
-        if f != font:
+        elif f != font:
             out.append((font, cur, start))
             cur, font, start = "", f, i
         cur += ch
     if cur:
         out.append((font, cur, start))
-    # a run that is only spaces cannot be shaped: merge it into a neighbour
-    merged = []
-    for font, sub, start in out:
-        if not sub.strip() and merged:
-            f0, s0, st0 = merged[-1]
-            merged[-1] = (f0, s0 + sub, st0)
-        else:
-            merged.append((font, sub, start))
-    return merged
+    return out
 
 
 class Text:
@@ -146,19 +135,24 @@ class Text:
 
     def __init__(self, text, size, weight=600, tracking=None, font=None):
         self.text, self.size = text, size
+        latin_face = font or INTER
+        space_em = 0.56 if latin_face == MONO else 0.25
         x = 0.0
         self.clusters = []
-        for font, sub, start in _runs(text, font):
-            if font == INTER:
+        for run_font, sub, start in _runs(text, font):
+            if run_font is None:
+                x += space_em * size * len(sub)
+                continue
+            if run_font == INTER:
                 axes = {"wght": weight, "opsz": 32 if size >= 28 else 14}
                 tr = (-0.022 if size >= 40 else -0.005) if tracking is None else tracking
-            elif font == MONO:
+            elif run_font == MONO:
                 axes = None
                 tr = 0.0 if tracking is None else tracking
             else:
                 axes = {"wght": weight}
                 tr = 0.02 if tracking is None else tracking
-            line = lt.shape(font, sub, tracking=tr, axes=axes)
+            line = lt.shape(run_font, sub, tracking=tr, axes=axes)
             placed = line.place(size, x, 0.0)
             for cl in placed.clusters:
                 self.clusters.append((start + cl.start, cl.path))

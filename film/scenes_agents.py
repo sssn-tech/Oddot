@@ -63,7 +63,8 @@ def _node(c, key, lit, pulse, alpha):
     glow(c, x, y, 150, TINT[key], 0.22 * lit * (0.5 + 0.5 * pulse) * alpha)
     c.drawCircle(x, y, r + 9, stroke(TINT[key], 2.4, (0.25 + 0.7 * pulse) * lit * alpha))
     so.tile_icon(c, key, x, y, 2 * r * 0.86, a)
-    draw_text(c, so.AGENT_NAME[key], 38, x, y + 122, weight=580, alpha=a)
+    ly = y - 118 if y < 600 else y + 122
+    draw_text(c, so.AGENT_NAME[key], 38, x, ly, weight=580, alpha=alpha)
 
 
 def s_agents(c, b, L, rate=1.0, title=None):

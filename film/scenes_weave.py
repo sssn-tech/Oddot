@@ -80,7 +80,7 @@ def s_weave(c, b, L, taut_b=2.0, groups=None):
 
 
 # ------------------------------------------------------------------ the context, lined up
-SPINE_X = 404.0
+SPINE_X = 380.0
 HEAD_Y = 290.0
 FACT_Y = [394 + 80 * i for i in range(8)]
 
@@ -115,11 +115,11 @@ def s_context(c, b, L):
         rgb = so.COLOR[key]
         c.drawCircle(SPINE_X, y, 6.5 + 5 * (1 - p), fill(rgb, a))
         glow(c, SPINE_X, y, 30 * (1 - p) + 12, rgb, 0.5 * a)
-        c.drawLine(SPINE_X + 12, y, SPINE_X + 12 + 50 * p, y, stroke(rgb, 2.4, 0.8 * a))
+        c.drawLine(SPINE_X + 16, y, SPINE_X + 16 + 56 * p, y, stroke(rgb, 2.4, 0.8 * a))
         c.save()
-        c.clipRect(rect(SPINE_X + 8, y - 60, SPINE_X + 8 + (W - SPINE_X) * p, y + 60), True)
+        c.clipRect(rect(SPINE_X + 26, y - 60, SPINE_X + 26 + (W - SPINE_X) * p, y + 60), True)
         dx = (1 - p) * -90
-        so.icon(c, L, key, SPINE_X + 106 + dx, y, 58, a)
-        draw_text(c, L["src"][key][2], 48 * k, SPINE_X + 156 + dx, y, weight=520, align=0, alpha=a)
+        so.icon(c, L, key, SPINE_X + 122 + dx, y, 58, a)
+        draw_text(c, L["src"][key][2], 48 * k, SPINE_X + 174 + dx, y, weight=520, align=0, alpha=a)
         c.restore()
     Headline(L["context"], 88 * k, 146, accent=1).draw(c, b)

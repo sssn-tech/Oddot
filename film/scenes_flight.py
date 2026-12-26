@@ -26,11 +26,10 @@ KEYS = [(0.0, 0, 20, 1250), (1.2, 472, -118, 1500), (2.4, 453, -154, 1800),
 PATH = plane.Path3(KEYS)
 TOP_F, TOP_UP = np.array([0.0, -0.97, -0.24]), np.array([0.0, 0.24, -0.97])
 # where each scrap waits before the plane sweeps it up (stage x, y, depth) and its slot behind
-HOME = dict(wechat=(236, 300, 1500), wecom=(1690, 300, 1550), feishu=(150, 570, 1650),
-            zoom=(1770, 600, 1450), calendar=(250, 860, 1550), github=(1700, 880, 1650),
-            notion=(1040, 965, 1500), gmail=(640, 975, 1700))
-SLOT = dict(wechat=0.5, zoom=0.8, wecom=1.1, feishu=1.4, calendar=1.7, github=2.0, notion=2.3,
-            gmail=2.6)
+HOME = dict(wechat=(236, 290, 1500), wecom=(1690, 290, 1550), feishu=(156, 540, 1650),
+            zoom=(1764, 555, 1450), calendar=(260, 775, 1550), github=(1680, 785, 1650),
+            notion=(1120, 885, 1500), gmail=(640, 890, 1650))
+SLOT = {k: 0.48 + 0.33 * i for i, k in enumerate(so.ORDER)}
 SPAN = 3.0                         # beats of wake behind the plane
 PULL = dict(zoom=0.20, notion=0.36, wechat=0.52, wecom=0.68, feishu=0.84, calendar=1.0,
             github=1.16, gmail=1.32)
