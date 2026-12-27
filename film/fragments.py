@@ -1,347 +1,468 @@
-"""Six fragments of one project, each in the medium of the app it lives in.
+"""Eight fragments of one project, each in the medium of the app it lives in.
 
-Everything is drawn as vectors in a 1040 x 560 design box centred on the origin, so the same
-fragment can be a full shot, a macro crop or a small card. These are staged examples of what
-sits in each connected app, not captures of those apps.
+A picture in WeChat, a screen recording in WeCom, a nudge in Feishu, raw meeting audio in Zoom,
+a deadline in Calendar, a pull request on GitHub, a note in Notion, a spreadsheet attached in
+Gmail. Everything is vector, staged example content (not captures of those apps), printed in
+the film's four inks on paper.
+
+The two phone layouts at the top are the story's subject: the old flow and the new design on
+the whiteboard. The sketch, the recording and the two finished demos all draw from them.
 """
 import math
 
 import numpy as np
-import skia
 
-from core import (CYAN, GREY, ICE, MINT, MONO, PERI, PINK, RAISED, ROYAL, SKY, VIOLET, WHITE,
-                  clamp, draw_text, fill, lerp_rgb, panel, pop, rect, rrect, settle, stroke, text,
-                  baseline_for, mix)
+import sources as so
+import ui
+import voice
+from core import (DAY, MONO, PAPER, SEAL, T1, T2, T3, T4, clamp, draw_text, fill, lerp_rgb, mix,
+                  poly_path, pop, rect, rrect, settle, stroke, text_w)
 
-DIM = (168, 168, 174)
-INK = (22, 22, 24)
-TEAL = (46, 220, 196)
-
-
-def _grow(c, p, x, y, k=0.14):
-    """Scale about (x, y) while an element settles in."""
-    s = 1 - k * (1 - p)
-    c.translate(x, y)
-    c.scale(s, s)
-    c.translate(-x, -y)
+SURF = DAY["surface"]
+FIELD = DAY["field"]
+WELL = DAY["well"]
+RULE = DAY["rule"]
+TONE = dict(wechat=T1, calendar=T3, wecom=T4, github=T2, zoom=T3, gmail=T1, feishu=T2, notion=T4)
+DARK = {k: v in (T3, T4) for k, v in TONE.items()}
 
 
-def _token(c, s, token, size, x, y, rgb, a, weight=560, font=None):
-    """Tint one word of an already drawn, left-aligned line."""
-    i = s.find(token)
-    if a <= 0 or i < 0:
-        return
-    t = text(s, size, weight, None, font)
-    p = fill(rgb, a)
-    c.save()
-    c.translate(x - t.ink[0], baseline_for(y, size))
-    c.drawPath(t.path(i, i + len(token)), p)
-    c.restore()
-
-
-# ------------------------------------------------------------------ Feishu: group chat
-def chat(c, L, p, a=1.0, hi=0.0):
-    rows = L["f_chat"]
-    size = L["f_size"]
-    bh = size * 2.05
-    widths = [text(m, size, 500).ink[2] - text(m, size, 500).ink[0] + size * 1.5
-              for _, _, _, m in rows]
-    x0 = -(max(widths) + 96) / 2          # centre the block on its widest bubble
-    for i, (name, ini, rgb, msg) in enumerate(rows):
-        pr, al = pop(p, 0.5 * i, 10)
-        if al <= 0:
-            continue
-        y = -168 + i * 172
-        bx = x0 + 96
-        c.save()
-        _grow(c, pr, bx, y)
-        c.drawCircle(x0 + 34, y, 34, fill(lerp_rgb(rgb, (20, 20, 22), 0.35), al * a))
-        draw_text(c, ini, 30, x0 + 34, y, weight=600, alpha=al * a)
-        draw_text(c, name, 25, bx + 18, y - bh / 2 - 24, weight=500, color=GREY, alpha=al * a,
-                  align=0)
-        c.drawRRect(rrect(bx, y - bh / 2, bx + widths[i], y + bh / 2, bh * 0.34),
-                    fill(RAISED, al * a))
-        draw_text(c, msg, size, bx + size * 0.75, y, weight=500, alpha=al * a, align=0)
-        if i == 0:
-            _token(c, msg, L["f_chat_key"], size, bx + size * 0.75, y, CYAN, hi * al * a, 500)
-        c.restore()
-
-
-# ------------------------------------------------------------------ Zoom: raw meeting audio
-N_BARS = 64
-_I = np.arange(N_BARS)
-
-
-def _envelope():
-    e = np.full(N_BARS, 0.07)
-    a = (_I >= 2) & (_I <= 19)
-    e[a] = 0.50 + 0.36 * np.abs(np.sin(_I[a] * 0.83 + 0.4)) * (0.6 + 0.4 * np.sin(_I[a] * 0.29))
-    e[(_I >= 20) & (_I <= 26)] = 0.035            # the held breath
-    b = (_I >= 27) & (_I <= 38)
-    e[b] = 0.16 + 0.15 * np.abs(np.sin(_I[b] * 1.9))  # hesitant
-    e[(_I >= 39) & (_I <= 41)] = 0.05
-    f = (_I >= 42) & (_I <= 60)
-    e[f] = 0.60 + 0.38 * np.abs(np.sin(_I[f] * 0.61 + 1.1))  # then sure of it
-    return e
-
-
-ENV = _envelope()
-PAUSE = (20, 26)      # bar indices of the pause
-FIRM = (42, 60)       # bar indices of the phrase that names the time
-
-
-def bar_x(i, pitch=15.0):
-    return (i - (N_BARS - 1) / 2) * pitch
-
-
-def bar_rgb(i):
-    u = i / (N_BARS - 1)
-    return lerp_rgb(TEAL, SKY, u / 0.5) if u < 0.5 else lerp_rgb(SKY, VIOLET, (u - 0.5) / 0.5)
-
-
-def waveform(c, p, a=1.0, *, heard=1.0, hmax=150.0, pitch=15.0, bw=9.0, live=1.0, y=0.0,
-             skip=None, playhead=True):
-    """Rounded bars like the product's own audio figure. heard (0..1) colours what was played."""
+# ---------------------------------------------------------------- the two designs
+def phone_new(c, x, y, w, h, *, a=1.0, ink=T4, soft=T1, mid=T2, paper=SURF, accent=T3, k=1.0,
+              tap=None, frame=True, edge=RULE, build=1.0):
+    """The new design from the whiteboard: one result card first, two shortcuts, one action.
+    build 0..1 assembles it block by block."""
     if a <= 0:
         return
-    edge = heard * (N_BARS - 1)
-    for i in range(N_BARS):
-        if skip and skip[0] <= i <= skip[1]:
+    r = w * 0.085
+    if frame:
+        c.drawRRect(rrect(x, y, x + w, y + h, r), fill(paper, a))
+        c.drawRRect(rrect(x + 1, y + 1, x + w - 1, y + h - 1, r - 1), stroke(edge, max(1.2, w * 0.008), a))
+    c.drawRRect(rrect(x + w * 0.40, y + h * 0.028, x + w * 0.60, y + h * 0.042, h * 0.007), fill(mid, a))
+
+    def blk(i, n=5):
+        return clamp(build * n - i)
+
+    b = blk(0)
+    if b > 0:       # the result card
+        c.drawRRect(rrect(x + w * 0.08, y + h * 0.085, x + w * 0.92, y + h * (0.085 + 0.315 * b), w * 0.05),
+                    fill(ink, a))
+        if b > 0.8:
+            c.drawRRect(rrect(x + w * 0.15, y + h * 0.135, x + w * 0.52, y + h * 0.158, h * 0.008), fill(mid, a))
+            c.drawRRect(rrect(x + w * 0.15, y + h * 0.205, x + w * 0.70, y + h * 0.270, h * 0.012), fill(paper, a))
+            c.drawRRect(rrect(x + w * 0.15, y + h * 0.315, x + w * 0.44, y + h * 0.340, h * 0.008), fill(accent, a))
+    for j, (l_, r_) in enumerate(((0.08, 0.48), (0.52, 0.92))):
+        b = blk(1 + j)
+        if b > 0:
+            c.drawRRect(rrect(x + w * l_, y + h * 0.435, x + w * r_, y + h * (0.435 + 0.175 * b), w * 0.04),
+                        fill(soft, a))
+            if b > 0.8:
+                c.drawRRect(rrect(x + w * (l_ + 0.05), y + h * 0.470, x + w * (l_ + 0.17), y + h * 0.520, w * 0.02),
+                            fill(accent, a))
+                c.drawRRect(rrect(x + w * (l_ + 0.05), y + h * 0.560, x + w * (r_ - 0.07), y + h * 0.580, h * 0.007),
+                            fill(mid, a))
+    b = blk(3)
+    if b > 0:
+        for j in range(2):
+            yy = y + h * (0.665 + 0.075 * j)
+            c.drawRRect(rrect(x + w * 0.08, yy, x + w * (0.08 + 0.84 * b), yy + h * 0.048, w * 0.02),
+                        fill(WELL if paper == SURF else lerp_rgb(paper, soft, 0.5), a))
+            c.drawRRect(rrect(x + w * 0.13, yy + h * 0.017, x + w * (0.13 + (0.44 - 0.1 * j) * b), yy + h * 0.031,
+                              h * 0.006), fill(mid, a))
+    b = blk(4)
+    if b > 0:
+        hot = 1.0 if tap == "cta" else 0.0
+        c.drawRRect(rrect(x + w * 0.08, y + h * 0.855, x + w * (0.08 + 0.84 * b), y + h * 0.935, w * 0.035),
+                    fill(lerp_rgb(accent, ink, hot), a))
+        if b > 0.8:
+            c.drawRRect(rrect(x + w * 0.38, y + h * 0.887, x + w * 0.62, y + h * 0.903, h * 0.007), fill(paper, a))
+
+
+def phone_old(c, x, y, w, h, *, a=1.0, ink=T4, soft=T1, mid=T2, paper=SURF, accent=T3, rows=5,
+              tap=None, frame=True, edge=RULE, build=1.0, summary=False):
+    """The old flow: a title, a list of steps, a tab bar. rows=4 with a summary line is the
+    careful update of it."""
+    if a <= 0:
+        return
+    r = w * 0.085
+    if frame:
+        c.drawRRect(rrect(x, y, x + w, y + h, r), fill(paper, a))
+        c.drawRRect(rrect(x + 1, y + 1, x + w - 1, y + h - 1, r - 1), stroke(edge, max(1.2, w * 0.008), a))
+    c.drawRRect(rrect(x + w * 0.40, y + h * 0.028, x + w * 0.60, y + h * 0.042, h * 0.007), fill(mid, a))
+    n = rows + 2
+    if clamp(build * n) > 0:
+        c.drawRRect(rrect(x + w * 0.08, y + h * 0.075, x + w * 0.46, y + h * 0.105, h * 0.01), fill(ink, a))
+    top = 0.135
+    if summary and clamp(build * n - 0.5) > 0:
+        c.drawRRect(rrect(x + w * 0.08, y + h * 0.135, x + w * 0.92, y + h * 0.235, w * 0.035), fill(soft, a))
+        c.drawRRect(rrect(x + w * 0.13, y + h * 0.165, x + w * 0.52, y + h * 0.185, h * 0.007), fill(ink, a))
+        c.drawRRect(rrect(x + w * 0.13, y + h * 0.198, x + w * 0.38, y + h * 0.213, h * 0.006), fill(accent, a))
+        top = 0.26
+    span = (0.865 - top) / rows
+    for i in range(rows):
+        b = clamp(build * n - 1 - i)
+        if b <= 0:
             continue
-        wob = 1 + live * 0.22 * math.sin(p * 9.0 + i * 1.7) * (ENV[i] > 0.1)
-        h = max(bw / 2, hmax * ENV[i] * wob)
-        x = bar_x(i, pitch)
-        on = clamp(edge - i + 1)
-        rgb = lerp_rgb((66, 74, 92), bar_rgb(i), on)
-        c.drawRRect(rrect(x - bw / 2, y - h, x + bw / 2, y + h, bw / 2), fill(rgb, a))
-    if playhead and 0 < heard < 1:
-        x = bar_x(edge, pitch)
-        c.drawRRect(rrect(x - 2, y - hmax - 22, x + 2, y + hmax + 22, 2), fill(WHITE, a))
+        yy = y + h * (top + span * i)
+        hh = h * span * 0.82
+        hot = tap == i
+        c.drawRRect(rrect(x + w * 0.08, yy, x + w * (0.08 + 0.84 * b), yy + hh, w * 0.03),
+                    fill(soft if hot else (WELL if paper == SURF else lerp_rgb(paper, soft, 0.45)), a))
+        if b > 0.8:
+            c.drawRRect(rrect(x + w * 0.12, yy + hh * 0.22, x + w * 0.12 + hh * 0.56, yy + hh * 0.78, w * 0.018),
+                        fill(accent if hot else mid, a))
+            c.drawRRect(rrect(x + w * 0.30, yy + hh * 0.28, x + w * (0.70 - 0.06 * (i % 3)), yy + hh * 0.44,
+                              h * 0.006), fill(ink, a))
+            c.drawRRect(rrect(x + w * 0.30, yy + hh * 0.58, x + w * (0.56 + 0.05 * (i % 2)), yy + hh * 0.70,
+                              h * 0.005), fill(mid, a))
+    if clamp(build * n - rows - 1) > 0:
+        for j in range(4):
+            cx_ = x + w * (0.2 + 0.2 * j)
+            c.drawRRect(rrect(cx_ - w * 0.035, y + h * 0.905, cx_ + w * 0.035, y + h * 0.945, w * 0.012),
+                        fill(ink if j == 0 else mid, a))
 
 
-def wave(c, L, p, a=1.0, hi=0.0):
-    """A meeting tile row, a clock, and nothing but sound."""
-    for i, (ini, rgb) in enumerate(L["f_people"]):
-        pr, al = pop(p, 0.12 * i, 9)
-        x = -470 + i * 108
-        c.drawRRect(rrect(x, -262, x + 92, -196, 16), fill(RAISED, al * a))
-        c.drawCircle(x + 46, -229, 21, fill(lerp_rgb(rgb, (20, 20, 22), 0.35), al * a))
-        draw_text(c, ini, 20, x + 46, -229, weight=600, alpha=al * a)
-        if i == 1:
-            c.drawRRect(rrect(x, -262, x + 92, -196, 16), stroke(SKY, 3.0, al * a))
-    c.drawCircle(296, -229, 8, fill((255, 69, 58), a * (0.45 + 0.55 * ((p % 1.0) < 0.5))))
-    draw_text(c, "00:12:42", 30, 470, -229, weight=500, color=DIM, alpha=a, align=1, font=MONO)
-    waveform(c, p, a, heard=clamp(0.10 + 0.38 * p), y=34)
+def sketch(c, x, y, w, h, *, a=1.0, ink=T4, draw=1.0, mark=SEAL, question=1.0):
+    """The new design as it stands on the whiteboard: marker strokes, slightly off square."""
+    if a <= 0:
+        return
+    pen = stroke(ink, max(2.0, w * 0.014), a, cap="round")
+    rng = np.random.default_rng(4)
+
+    def box_(l, t, r, b, i):
+        if draw * 6 < i:
+            return
+        j = lambda: float(rng.uniform(-0.008, 0.008)) * w
+        pts = [(x + w * l + j(), y + h * t + j()), (x + w * r + j(), y + h * t + j()),
+               (x + w * r + j(), y + h * b + j()), (x + w * l + j(), y + h * b + j())]
+        p = poly_path(pts)
+        c.drawPath(p, pen)
+
+    box_(0.0, 0.0, 1.0, 1.0, 0)            # the phone
+    box_(0.09, 0.08, 0.91, 0.40, 1)        # result first
+    box_(0.09, 0.44, 0.47, 0.61, 2)
+    box_(0.53, 0.44, 0.91, 0.61, 3)
+    box_(0.09, 0.86, 0.91, 0.94, 4)
+    if draw * 6 >= 2:
+        for i in range(3):                 # a scribble for the headline number
+            yy = y + h * (0.17 + 0.065 * i)
+            c.drawLine(x + w * 0.17, yy, x + w * (0.72 - 0.16 * i), yy + h * 0.006, pen)
+    if draw * 6 >= 5:
+        for j in range(2):
+            yy = y + h * (0.68 + 0.075 * j)
+            c.drawLine(x + w * 0.10, yy, x + w * (0.78 - 0.2 * j), yy, pen)
 
 
-# ------------------------------------------------------------------ Calendar: one hard slot
-def cal(c, L, p, a=1.0, hi=0.0):
-    cw, gap, x0 = 196.0, 8.0, -506.0
-    for k in range(5):
-        x = x0 + k * (cw + gap)
-        on = k == 3
-        draw_text(c, L["f_days"][k], 26, x + 14, -246, weight=500,
-                  color=lerp_rgb(GREY, PERI, hi) if on else GREY, alpha=a, align=0)
-        draw_text(c, str(21 + k), 44, x + 14, -198, weight=600, alpha=a, align=0)
-        c.drawLine(x, -158, x + cw, -158, stroke((255, 255, 255), 1.5, 0.16 * a))
-        for j in range(1, 5):
-            c.drawLine(x, -158 + j * 104, x + cw, -158 + j * 104,
-                       stroke((255, 255, 255), 1.0, 0.07 * a))
-    blocks = [(0, -142, -44), (1, 62, 170), (2, -40, 34), (4, 128, 246), (0, 86, 148)]
-    for n, (k, t0, t1) in enumerate(blocks):
-        pr, al = pop(p, 0.1 * n, 9)
-        x = x0 + k * (cw + gap)
-        c.drawRRect(rrect(x + 4, t0, x + cw - 4, t1, 12), fill(RAISED, al * a))
-        c.drawRRect(rrect(x + 18, t0 + 18, x + 18 + 96, t0 + 26, 4), fill((92, 92, 96), al * a))
-    pr, al = pop(p, 0.75, 12)
-    x = x0 + 3 * (cw + gap)
+# ---------------------------------------------------------------- panel anatomy
+def tag(c, L, key, x, y, *, size=34.0, alpha=1.0, dark=False, mono=0.0, caption=True, icon=None):
+    """Icon, app name and the medium of the fragment. Returns the right edge."""
+    if alpha <= 0:
+        return x
+    name, cap = L["src"][key][0], L["src"][key][1]
+    isz = min(64.0, size * 1.7) if icon is None else icon
+    so.icon(c, key, x + isz / 2, y, isz, alpha, mono=mono, edge=None if dark else RULE)
+    ink = PAPER if dark else T4
+    sub = lerp_rgb(PAPER, T2, 0.45) if dark else T3
+    tx = x + isz + size * 0.38
+    draw_text(c, name, size, tx, y, weight=620, color=ink, alpha=alpha, align=0)
+    tx += text_w(name, size, 620)
+    if caption:
+        tx += size * 0.42
+        draw_text(c, cap, size * 0.66, tx, y + size * 0.05, weight=500, color=sub, alpha=alpha, align=0)
+        tx += text_w(cap, size * 0.66, 500)
+    return tx
+
+
+def _fit(box, w0, h0, pad=0.055, top=0.0):
+    """Scale and origin that place a w0 x h0 design inside the panel, below `top` pixels."""
+    l, t, r, b = box
+    t += top
+    pw, ph = (r - l) * (1 - 2 * pad), (b - t) * (1 - 2 * pad * 0.8)
+    s = min(pw / w0, ph / h0)
+    return s, (l + r) / 2 - w0 * s / 2, (t + b) / 2 - h0 * s / 2
+
+
+def _avatar(c, x, y, s, ini, rgb, a, ink=PAPER):
+    c.drawRRect(rrect(x - s / 2, y - s / 2, x + s / 2, y + s / 2, s * 0.24), fill(rgb, a))
+    draw_text(c, ini, s * 0.46, x, y, weight=600, color=ink, alpha=a)
+
+
+# ---------------------------------------------------------------- WeChat: a picture
+def f_wechat(c, L, box, p, a=1.0):
+    s, ox, oy = _fit(box, 900, 640, top=box_top(box))
     c.save()
-    _grow(c, settle(pr), x + cw / 2, 50, 0.2)
-    c.drawRRect(rrect(x + 4, -6, x + cw - 4, 118, 14), fill(lerp_rgb(PERI, (20, 20, 40), 0.18), al * a))
-    draw_text(c, "10:30", 40, x + 20, 28, weight=650, alpha=al * a, align=0)
-    draw_text(c, L["f_event"], L["f_event_size"], x + 20, 82, weight=550, alpha=al * a, align=0)
+    c.translate(ox, oy)
+    c.scale(s, s)
+    name, ini, msg = L["f_img"]
+    pr, al = pop(p, 0.0, 9)
+    _avatar(c, 112, 60, 76, ini, T3, al * a)
+    draw_text(c, name, 30, 170, 34, weight=520, color=T3, alpha=al * a, align=0)
+    # the photo: a whiteboard, the new design drawn on it
+    c.save()
+    c.translate(170, 72)
+    c.scale(0.94 + 0.06 * pr, 0.94 + 0.06 * pr)
+    c.drawRRect(rrect(0, 0, 560, 420, 26), fill(SURF, al * a))
+    c.drawRRect(rrect(1.5, 1.5, 558.5, 418.5, 24.5), stroke(RULE, 3.0, al * a))
+    c.drawRRect(rrect(26, 24, 534, 396, 10), stroke(T2, 2.4, 0.55 * al * a))
+    sketch(c, 192, 44, 176, 330, a=al * a, draw=clamp(p * 2.2 + 0.25))
+    na = al * a * clamp(p * 2 - 0.4)
+    draw_text(c, L["f_img_note"], 27, 392, 110, weight=560, color=T3, alpha=na, align=0)
+    c.drawLine(388, 124, 374, 150, stroke(T3, 3.0, na, cap="round"))
+    c.drawLine(56, 330, 150, 330, stroke(T2, 3.0, 0.7 * al * a, cap="round"))
+    c.drawLine(56, 350, 122, 350, stroke(T2, 3.0, 0.7 * al * a, cap="round"))
+    ui.tag(c, DAY, L["f_img_badge"], 536, 34, size=20, fill_=T4, color=PAPER, alpha=al * a, align=1.0,
+           radius=6)
+    c.restore()
+    tr, ta = pop(p, 0.75, 9)
+    if ta > 0:
+        w = text_w(msg, 34, 500) + 52
+        c.drawRRect(rrect(170, 520 + (1 - tr) * 10, 170 + w, 596 + (1 - tr) * 10, 16), fill(SURF, ta * a))
+        draw_text(c, msg, 34, 196, 558 + (1 - tr) * 10, weight=500, alpha=ta * a, align=0)
     c.restore()
 
 
-# ------------------------------------------------------------------ GitHub: a pull request
-def pr(c, L, p, a=1.0, hi=0.0):
-    panel(c, -500, -244, 500, 244, 28, alpha=a)
-    b = (-456, -216, -346, -166)
-    c.drawRRect(rrect(*b, 25), fill((35, 134, 54), a))
-    draw_text(c, "Open", 26, (b[0] + b[2]) / 2, -191, weight=600, alpha=a)
-    draw_text(c, L["f_pr_title"], 38, -326, -191, weight=600, alpha=a, align=0)
-    _token(c, L["f_pr_title"], "#57", 38, -326, -191, VIOLET, hi * a, 600)
-    draw_text(c, "feat/weekly-totals  →  main", 23, -456, -130, weight=400, color=GREY, alpha=a,
-              align=0, font=MONO)
-    c.drawRRect(rrect(-470, -92, 470, 214, 16), fill(INK, a))
-    rows = [("@@ dashboard/totals.py", (121, 192, 255), None),
-            ("- total = len(rows)", (255, 161, 152), (248, 81, 73)),
-            ("+ total = sum(daily.values())", (126, 231, 135), (63, 185, 80)),
-            ("+ peak  = max(daily.values())", (126, 231, 135), (63, 185, 80))]
-    for i, (s, rgb, band) in enumerate(rows):
-        f = (p - 0.25 * i) * 28.125
+# ---------------------------------------------------------------- WeCom: a screen recording
+def f_wecom(c, L, box, p, a=1.0):
+    s, ox, oy = _fit(box, 900, 640, top=box_top(box))
+    c.save()
+    c.translate(ox, oy)
+    c.scale(s, s)
+    pr, al = pop(p, 0.0, 9)
+    l, t, r, b = 30.0, 20.0, 870.0, 560.0
+    c.drawRRect(rrect(l, t, r, b, 26), fill(lerp_rgb(T4, (0, 0, 0), 0.42), al * a))
+    c.drawRRect(rrect(l + 1.5, t + 1.5, r - 1.5, b - 1.5, 24.5), stroke(T3, 3.0, al * a))
+    # the recorded screen: the old flow, a pointer working down its steps
+    step = int((p * 1.6) % 5)
+    phone_old(c, 330, 44, 240, 440, a=al * a, tap=step, paper=FIELD, edge=T3)
+    yy = 44 + 440 * (0.135 + 0.146 * step + 0.07)
+    cur = poly_path([(522, yy), (522, yy + 34), (531, yy + 26), (545, yy + 25)])
+    c.drawPath(cur, fill(T4, al * a))
+    c.drawPath(cur, stroke(PAPER, 2.4, al * a, cap="round"))
+    for j, (x0, w0) in enumerate(((70, 200), (630, 200))):          # neighbouring frames
+        phone_old(c, x0 + 30, 96, 140, 256, a=0.32 * al * a, tap=(step + 2 * j + 1) % 5, paper=FIELD, edge=T3)
+    c.drawRRect(rrect(l + 28, t + 26, l + 28 + text_w(L["f_vid_label"], 24, 560) + 62, t + 74, 10),
+                fill((0, 0, 0), 0.38 * al * a))
+    c.drawRect(rect(l + 44, t + 42, l + 60, t + 58), fill(SEAL, al * a * (0.4 + 0.6 * ((p * 2) % 1.0 < 0.5))))
+    draw_text(c, L["f_vid_label"], 24, l + 72, t + 50, weight=560, color=PAPER, alpha=al * a, align=0)
+    u = clamp(0.30 + 0.07 * p)
+    c.drawRRect(rrect(l + 34, b - 46, r - 250, b - 36, 5), fill(T3, al * a))
+    c.drawRRect(rrect(l + 34, b - 46, mix(l + 34, r - 250, u), b - 36, 5), fill(PAPER, al * a))
+    c.drawRect(rect(mix(l + 34, r - 250, u) - 5, b - 56, mix(l + 34, r - 250, u) + 5, b - 26), fill(PAPER, al * a))
+    sec = int(42 + 3 * p)
+    draw_text(c, f"00:{sec:02d} / 02:18", 24, r - 34, b - 41, weight=400, color=T1, alpha=al * a, align=1,
+              font=MONO)
+    ui.glyph(c, "play", 64, 606, 34, PAPER, al * a)
+    draw_text(c, L["f_vid_cap"], 30, 96, 606, weight=520, color=PAPER, alpha=al * a, align=0)
+    c.restore()
+
+
+# ---------------------------------------------------------------- Feishu: a group chat
+def f_feishu(c, L, box, p, a=1.0):
+    rows = L["f_chat"]
+    size = L["f_size"]
+    ws = [text_w(m, size, 500) + size * 1.5 for _, _, m in rows]
+    w0 = max(ws) + 112
+    s, ox, oy = _fit(box, w0, 520, top=box_top(box))
+    c.save()
+    c.translate(ox, oy)
+    c.scale(s, s)
+    bh = size * 2.0
+    for i, (name, ini, msg) in enumerate(rows):
+        pr, al = pop(p, 0.33 * i, 9)
+        if al <= 0:
+            continue
+        y = 96 + i * 168
+        _avatar(c, 40, y, 76, ini, T4 if i != 1 else T3, al * a)
+        draw_text(c, name, 26, 112, y - bh / 2 - 22, weight=520, color=T4, alpha=0.8 * al * a, align=0)
+        dx = (1 - pr) * -14
+        c.drawRRect(rrect(100 + dx, y - bh / 2, 100 + ws[i] + dx, y + bh / 2, 16), fill(SURF, al * a))
+        draw_text(c, msg, size, 100 + size * 0.75 + dx, y, weight=500, alpha=al * a, align=0)
+    c.restore()
+
+
+# ---------------------------------------------------------------- Zoom: raw meeting audio
+def f_zoom(c, L, box, p, a=1.0, lang=None):
+    s, ox, oy = _fit(box, 900, 520, top=box_top(box))
+    c.save()
+    c.translate(ox, oy)
+    c.scale(s, s)
+    pr, al = pop(p, 0.0, 9)
+    for i, ini in enumerate(L["f_people"]):
+        x = 46 + i * 108
+        c.drawRRect(rrect(x - 44, 10, x + 44, 86, 16), fill(lerp_rgb(T3, T4, 0.55), al * a))
+        _avatar(c, x, 48, 50, ini, T1, al * a, ink=T4)
+        if i == 1:
+            c.drawRRect(rrect(x - 44, 10, x + 44, 86, 16), stroke(PAPER, 4.0, al * a))
+    c.drawRect(rect(642, 38, 660, 56), fill(PAPER, al * a * (0.4 + 0.6 * ((p * 2) % 1.0 < 0.5))))
+    draw_text(c, "00:12:42", 34, 860, 48, weight=500, color=PAPER, alpha=al * a, align=1, font=MONO)
+    v = voice.info(lang or L["code"])
+    n = voice.N
+    heard = clamp(0.06 + 0.2 * p)
+    for i in range(n):
+        e = float(v["env"][i])
+        live = 1 + 0.25 * math.sin(p * 11.0 + i * 1.7) * (e > 0.1)
+        hh = max(5.0, 170.0 * e * live)
+        x = 26 + (i + 0.5) * (848 / n)
+        on = clamp(heard * n - i + 1)
+        c.drawRRect(rrect(x - 4.5, 300 - hh, x + 4.5, 300 + hh, 4.5),
+                    fill(lerp_rgb(lerp_rgb(T3, T2, 0.55), PAPER, on), al * a))
+    c.drawRect(rect(26 + heard * 848 - 2, 104, 26 + heard * 848 + 2, 496), fill(PAPER, al * a))
+    c.restore()
+
+
+# ---------------------------------------------------------------- Calendar: one hard slot
+def f_calendar(c, L, box, p, a=1.0):
+    s, ox, oy = _fit(box, 900, 560, top=box_top(box))
+    c.save()
+    c.translate(ox, oy)
+    c.scale(s, s)
+    cw, gap = 168.0, 10.0
+    for k in range(5):
+        x = 10 + k * (cw + gap)
+        on = k == 3
+        draw_text(c, L["f_days"][k], 28, x + 8, 22, weight=600 if on else 500,
+                  color=PAPER if on else T1, alpha=a, align=0)
+        draw_text(c, str(21 + k), 46, x + 8, 74, weight=620, color=PAPER, alpha=(1.0 if on else 0.75) * a, align=0)
+        c.drawRect(rect(x, 112, x + cw, 115), fill(T2, 0.6 * a))
+    for n, (k, t0, t1) in enumerate([(0, 136, 226), (1, 300, 404), (2, 190, 262), (4, 380, 500), (0, 330, 392)]):
+        pr, al = pop(p, 0.08 * n, 8)
+        x = 10 + k * (cw + gap)
+        c.drawRRect(rrect(x + 2, t0, x + cw - 2, t1, 12), fill(lerp_rgb(T3, T2, 0.45), al * a))
+        c.drawRRect(rrect(x + 18, t0 + 18, x + 104, t0 + 28, 5), fill(T1, 0.8 * al * a))
+    pr, al = pop(p, 0.45, 11)
+    x = 10 + 3 * (cw + gap)
+    c.save()
+    k_ = 0.86 + 0.14 * settle(pr)
+    c.translate(x + cw / 2, 290)
+    c.scale(k_, k_)
+    c.translate(-(x + cw / 2), -290)
+    c.drawRRect(rrect(x - 4, 216, x + cw + 4, 364, 14), fill(PAPER, al * a))
+    draw_text(c, "10:30", 50, x + 14, 262, weight=680, color=T4, alpha=al * a, align=0)
+    draw_text(c, L["f_event"], L["f_event_size"], x + 14, 326, weight=560, color=T3, alpha=al * a, align=0)
+    c.restore()
+    c.restore()
+
+
+# ---------------------------------------------------------------- GitHub: a pull request
+def f_github(c, L, box, p, a=1.0):
+    s, ox, oy = _fit(box, 940, 520, top=box_top(box))
+    c.save()
+    c.translate(ox, oy)
+    c.scale(s, s)
+    pr, al = pop(p, 0.0, 9)
+    c.drawRRect(rrect(0, 0, 940, 520, 26), fill(SURF, al * a))
+    c.drawRRect(rrect(1.5, 1.5, 938.5, 518.5, 24.5), stroke(RULE, 3.0, al * a))
+    ui.tag(c, DAY, "Open", 40, 62, size=25, fill_=DAY["jade"], color=PAPER, alpha=al * a, weight=600, radius=8,
+           pad=18, h=48)
+    draw_text(c, L["f_pr_title"], 38, 152, 62, weight=620, alpha=al * a, align=0)
+    draw_text(c, "feat/home-redesign  →  main", 23, 40, 122, weight=400, color=T3, alpha=al * a, align=0,
+              font=MONO)
+    c.drawRRect(rrect(30, 160, 910, 494, 16), fill(WELL, al * a))
+    rows = [("@@ app/HomeScreen.tsx", T3, None), ("- <StepList steps={5} />", T4, T1),
+            ("+ <ResultCard first />", T4, T2), ("+ <Shortcuts cols={2} />", T4, T2)]
+    for i, (text_, rgb, band) in enumerate(rows):
+        f = (p - 0.2 * i) * 28.125
         if f < 0:
             continue
-        y = -52 + i * 68
-        u = clamp((f + 1) / 7)
+        y = 204 + i * 78
+        u = clamp((f + 1) / 6)
         c.save()
-        c.clipRect(rect(-470, y - 34, -470 + 940 * u, y + 34), True)
+        c.clipRect(rect(30, y - 36, 30 + 880 * u, y + 36), True)
         if band:
-            c.drawRect(rect(-470, y - 32, 470, y + 32), fill(band, 0.17 * a))
-        draw_text(c, s, 30, -440, y, weight=400, color=rgb, alpha=a, align=0, font=MONO)
+            c.drawRect(rect(30, y - 34, 910, y + 34), fill(band, 0.9 * al * a))
+        draw_text(c, text_, 31, 58, y, weight=400, color=rgb, alpha=al * a, align=0, font=MONO)
         c.restore()
-
-
-# ------------------------------------------------------------------ Notion: a note
-def note(c, L, p, a=1.0, hi=0.0):
-    panel(c, -500, -244, 500, 244, 28, color=(30, 30, 31), alpha=a)
-    doc = skia.Path()
-    doc.addRRect(rrect(-452, -202, -414, -152, 7))
-    c.drawPath(doc, stroke(ICE, 3.0, 0.9 * a))
-    for j in range(3):
-        c.drawLine(-442, -188 + j * 12, -424 if j < 2 else -432, -188 + j * 12,
-                   stroke(ICE, 2.4, 0.8 * a))
-    draw_text(c, L["f_note_title"], 44, -392, -177, weight=650, alpha=a, align=0)
-    for i, s in enumerate(L["f_note"]):
-        pr, al = pop(p, 0.25 + 0.25 * i, 9)
-        y = -78 + i * 88
-        c.drawRRect(rrect(-452, y - 17, -418, y + 17, 8), stroke(DIM, 2.4, 0.8 * al * a))
-        draw_text(c, s, L["f_note_size"], -392, y, weight=450, alpha=al * a, align=0, dy=(1 - pr) * 8)
-        if i == 1:
-            _token(c, s, L["f_note_key"], L["f_note_size"], -392, y, ICE, hi * al * a, 450)
-    c.drawRRect(rrect(-392, 190, -392 + 330, 202, 6), fill((70, 70, 74), 0.8 * a))
-
-
-# ------------------------------------------------------------------ Gmail: an attachment
-def mail(c, L, p, a=1.0, hi=0.0):
-    panel(c, -500, -214, 500, 214, 28, alpha=a)
-    c.drawCircle(-430, -128, 36, fill(lerp_rgb(PINK, (30, 20, 30), 0.4), a))
-    draw_text(c, L["f_mail_ini"], 32, -430, -128, weight=600, alpha=a)
-    draw_text(c, L["f_mail_from"], 32, -372, -146, weight=600, alpha=a, align=0)
-    draw_text(c, "09:12", 26, 456, -146, weight=450, color=GREY, alpha=a, align=1)
-    draw_text(c, L["f_mail_subject"], 40, -372, -92, weight=650, alpha=a, align=0)
-    draw_text(c, L["f_mail_body"], 30, -372, -30, weight=400, color=GREY, alpha=a, align=0)
-    pr, al = pop(p, 0.5, 11)
-    c.save()
-    _grow(c, settle(pr), -210, 96, 0.2)
-    c.drawRRect(rrect(-372, 48, -30, 144, 20), fill(RAISED, al * a))
-    c.drawRRect(rrect(-372, 48, -30, 144, 20), stroke((255, 255, 255), 1.4, 0.12 * al * a))
-    f = skia.Path()
-    f.moveTo(-346, 68); f.lineTo(-316, 68); f.lineTo(-302, 82); f.lineTo(-302, 124)
-    f.lineTo(-346, 124); f.close()
-    c.drawPath(f, fill((52, 168, 83), al * a))
-    draw_text(c, "orders.csv", 32, -280, 84, weight=600, alpha=al * a, align=0)
-    _token(c, "orders.csv", "orders.csv", 32, -280, 84, PINK, hi * al * a, 600)
-    draw_text(c, "86 KB", 23, -280, 120, weight=450, color=GREY, alpha=al * a, align=0)
     c.restore()
 
 
-# ------------------------------------------------------------------ WeChat: a picture
-def sketch(c, cx, cy, u, a=1.0, ask=True):
-    """A whiteboard sketch, photographed: three bars, and one of them circled."""
-    ink = stroke((44, 48, 56), 1.7 * u, a)
-    ink.setStrokeCap(skia.Paint.kRound_Cap)
-    ink.setStrokeJoin(skia.Paint.kRound_Join)
-    red = stroke((232, 72, 66), 1.9 * u, a)
-    red.setStrokeCap(skia.Paint.kRound_Cap)
-
-    def pt(x, y):
-        return cx + x * u, cy + y * u
-
-    c.drawLine(*pt(-42, 23), *pt(43, 22), ink)
-    for x, hgt, lean in ((-29, 22, 0.8), (-7, 32, -0.6), (15, 13, 0.5)):
-        b = skia.Path()
-        b.moveTo(*pt(x, 22))
-        b.lineTo(*pt(x + lean, 22 - hgt))
-        b.lineTo(*pt(x + 14 + lean, 22.6 - hgt))
-        b.lineTo(*pt(x + 14.4, 22))
-        c.drawPath(b, ink)
-    w = skia.Path()
-    w.moveTo(*pt(-42, -25))
-    for i in range(1, 9):
-        w.lineTo(*pt(-42 + i * 4.6, -25 + (1.6 if i % 2 else -1.6)))
-    c.drawPath(w, ink)
-    c.drawOval(rect(*pt(8, -2), *pt(38, 30)), red)
-    if ask:
-        draw_text(c, "?", 13 * u, cx + 41 * u, cy - 8 * u, weight=650, color=(232, 72, 66), alpha=a)
-
-
-def image(c, L, p, a=1.0, hi=0.0):
-    """A photo sent in a chat: no text to search, only a picture to look at."""
-    name, ini, msg = L["f_img"]
-    pr, al = pop(p, 0.0, 10)
-    c.drawCircle(-436, -196, 34, fill(lerp_rgb(MINT, (20, 20, 22), 0.35), al * a))
-    draw_text(c, ini, 30, -436, -196, weight=600, alpha=al * a)
-    draw_text(c, name, 25, -384, -246, weight=500, color=GREY, alpha=al * a, align=0)
+# ---------------------------------------------------------------- Notion: a note
+def f_notion(c, L, box, p, a=1.0):
+    s, ox, oy = _fit(box, 880, 520, top=box_top(box))
     c.save()
-    _grow(c, pr, -384, -30)
-    c.drawRRect(rrect(-384, -222, 196, 148, 28), fill((233, 236, 239), al * a))
-    sketch(c, -94, -34, 4.5, al * a)
-    c.drawRRect(rrect(132, -208, 182, -168, 10), fill((0, 0, 0), 0.34 * al * a))   # photo badge
-    m = skia.Path()
-    m.moveTo(140, -176); m.lineTo(152, -192); m.lineTo(160, -183); m.lineTo(166, -189); m.lineTo(174, -176)
-    m.close()
-    c.drawPath(m, fill(WHITE, al * a))
-    c.restore()
-    fr_, fa = pop(p, 0.5, 9)       # where the eye is meant to go
-    if fa > 0:
-        l, t, r, b = -66 - 14 * (1 - fr_), -52 - 14 * (1 - fr_), 92 + 14 * (1 - fr_), 110 + 14 * (1 - fr_)
-        pen = stroke(MINT, 4.0, fa * a)
-        pen.setStrokeCap(skia.Paint.kRound_Cap)
-        for x, y, dx, dy in ((l, t, 1, 1), (r, t, -1, 1), (l, b, 1, -1), (r, b, -1, -1)):
-            c.drawLine(x, y, x + 30 * dx, y, pen)
-            c.drawLine(x, y, x, y + 30 * dy, pen)
-    tr_, ta = pop(p, 1.0, 10)
-    size = L["f_img_size"]
-    t = text(msg, size, 500)
-    w = t.ink[2] - t.ink[0] + size * 1.5
-    c.save()
-    _grow(c, tr_, -384, 214)
-    c.drawRRect(rrect(-384, 214 - size, -384 + w, 214 + size, size * 0.68), fill(RAISED, ta * a))
-    draw_text(c, msg, size, -384 + size * 0.75, 214, weight=500, alpha=ta * a, align=0)
+    c.translate(ox, oy)
+    c.scale(s, s)
+    ui.glyph(c, "doc", 34, 46, 58, PAPER, a, w=4.0)
+    draw_text(c, L["f_note_title"], 48, 84, 46, weight=660, color=PAPER, alpha=a, align=0)
+    for i, line in enumerate(L["f_note"]):
+        pr, al = pop(p, 0.2 + 0.22 * i, 9)
+        y = 164 + i * 108
+        c.drawRRect(rrect(8, y - 20, 48, y + 20, 9), stroke(T1, 3.2, al * a))
+        draw_text(c, line, L["f_note_size"], 84, y, weight=480, color=PAPER, alpha=al * a, align=0,
+                  dy=(1 - pr) * 8)
+    c.drawRRect(rrect(84, 470, 404, 484, 7), fill(T3, 0.9 * a))
     c.restore()
 
 
-# ------------------------------------------------------------------ WeCom: a video
-def video(c, L, p, a=1.0, hi=0.0):
-    """A screen recording: frames, a clock, a scrubber. Nothing in it is written down."""
-    l, t, r, b = -470.0, -238.0, 250.0, 167.0
-    c.drawRRect(rrect(l, t, r, b, 24), fill((16, 18, 26), a))
-    c.drawRRect(rrect(l, t, r, b, 24), stroke((255, 255, 255), 1.4, 0.12 * a))
-    for j, hgt in enumerate((96, 150, 64)):          # what is on the recorded screen
-        x = l + 150 + j * 150
-        c.drawRRect(rrect(x, b - 86 - hgt, x + 92, b - 86, 10), fill((46, 50, 64), a))
-    c.drawRRect(rrect(l + 40, t + 76, l + 330, t + 98, 8), fill((46, 50, 64), a))
-    c.drawRRect(rrect(l + 26, t + 22, l + 172, t + 62, 20), fill((0, 0, 0), 0.5 * a))
-    c.drawCircle(l + 46, t + 42, 7, fill((255, 69, 58), a * (0.45 + 0.55 * ((p % 1.0) < 0.5))))
-    draw_text(c, L["f_vid_label"], 22, l + 62, t + 42, weight=560, alpha=a, align=0)
-    u = clamp(0.30 + 0.085 * p)
-    cur = skia.Path()                                   # the pointer someone moved while talking
-    x0, y0 = mix(l + 220, l + 520, clamp(p / 2)), mix(b - 150, b - 240, clamp(p / 2))
-    cur.moveTo(x0, y0); cur.lineTo(x0, y0 + 30); cur.lineTo(x0 + 8, y0 + 23); cur.lineTo(x0 + 21, y0 + 22)
-    cur.close()
-    c.drawPath(cur, fill(WHITE, a))
-    c.drawCircle((l + r) / 2, (t + b) / 2 - 16, 54, fill((255, 255, 255), 0.16 * a))
-    for dx in (-11, 9):
-        c.drawRRect(rrect((l + r) / 2 + dx, (t + b) / 2 - 38, (l + r) / 2 + dx + 12, (t + b) / 2 + 6, 4),
-                    fill(WHITE, 0.95 * a))
-    c.drawRRect(rrect(l + 30, b - 40, r - 236, b - 32, 4), fill((70, 72, 84), a))
-    c.drawRRect(rrect(l + 30, b - 40, mix(l + 30, r - 236, u), b - 32, 4), fill(ROYAL, a))
-    c.drawCircle(mix(l + 30, r - 236, u), b - 36, 10, fill(WHITE, a))
-    sec = int(42 + 4 * p)
-    draw_text(c, f"00:{sec:02d} / 02:18", 22, r - 28, b - 36, weight=400, color=DIM, alpha=a, align=1,
-              font=MONO)
-    for j in range(3):                                   # three frames pulled out of it
-        pr, al = pop(p, 0.25 + 0.25 * j, 9)
-        y = t + 6 + j * 136
+# ---------------------------------------------------------------- Gmail: an attachment
+def f_gmail(c, L, box, p, a=1.0):
+    s, ox, oy = _fit(box, 940, 540, top=box_top(box))
+    c.save()
+    c.translate(ox, oy)
+    c.scale(s, s)
+    pr, al = pop(p, 0.0, 9)
+    c.drawRRect(rrect(0, 0, 940, 540, 26), fill(SURF, al * a))
+    c.drawRRect(rrect(1.5, 1.5, 938.5, 538.5, 24.5), stroke(RULE, 3.0, al * a))
+    _avatar(c, 74, 78, 76, L["f_mail_ini"], T3, al * a)
+    draw_text(c, L["f_mail_from"], 32, 132, 58, weight=620, alpha=al * a, align=0)
+    draw_text(c, "09:12", 26, 900, 58, weight=450, color=T3, alpha=al * a, align=1)
+    draw_text(c, L["f_mail_subject"], 40, 132, 108, weight=660, alpha=al * a, align=0)
+    draw_text(c, L["f_mail_body"], 29, 40, 180, weight=420, color=T3, alpha=al * a, align=0)
+    pr2, al2 = pop(p, 0.4, 10)
+    c.save()
+    k_ = 0.9 + 0.1 * settle(pr2)
+    c.translate(470, 370)
+    c.scale(k_, k_)
+    c.translate(-470, -370)
+    c.drawRRect(rrect(40, 232, 900, 508, 18), fill(WELL, al2 * a))
+    ui.glyph(c, "doc", 78, 276, 46, T3, al2 * a, w=3.4)
+    draw_text(c, L["f_mail_file"], 32, 112, 268, weight=620, alpha=al2 * a, align=0, font=MONO)
+    draw_text(c, "86 KB", 24, 880, 268, weight=450, color=T3, alpha=al2 * a, align=1)
+    for r_ in range(4):                 # the rows of raw data
+        for q in range(6):
+            lv = ((r_ * 7 + q * 3) % 5) / 4.0
+            x = 62 + q * 137
+            y = 318 + r_ * 44
+            c.drawRRect(rrect(x, y, x + 126, y + 34, 6),
+                        fill([FIELD, T1, T2, T3, T1][int(lv * 4)] if r_ else T4, al2 * a))
+    c.restore()
+    c.restore()
+
+
+DRAW = dict(wechat=f_wechat, wecom=f_wecom, feishu=f_feishu, zoom=f_zoom, calendar=f_calendar,
+            github=f_github, notion=f_notion, gmail=f_gmail)
+_TAG = dict(size=38.0, x=34.0, y=58.0)
+
+
+def box_top(box):
+    """Room the tag takes at the top of a panel."""
+    return 96.0
+
+
+def panel(c, L, key, box, p, *, alpha=1.0, scale=1.0, tag_alpha=1.0, body=True, mono=0.0, zoom=None):
+    """One source in its panel: the tile, the tag, the fragment. scale lands the fragment;
+    zoom=(fx, fy, k) punches in on a point of the panel (fractions of its size)."""
+    l, t, r, b = box
+    if alpha <= 0 or r - l < 2 or b - t < 2:
+        return
+    c.save()
+    c.clipRect(rect(l, t, r, b), True)
+    c.drawRect(rect(l, t, r, b), fill(TONE[key], alpha))
+    if body:
         c.save()
-        _grow(c, pr, 390, y + 60, 0.2)
-        c.drawRRect(rrect(292, y, 470, y + 120, 14), fill((22, 24, 34), al * a))
-        c.drawRRect(rrect(292, y, 470, y + 120, 14), stroke(ROYAL, 2.0, (0.9 if j == 1 else 0.3) * al * a))
-        for q, hgt in enumerate((30, 50, 22)):
-            hh = hgt * (0.6 + 0.4 * ((j + q) % 3) / 2)
-            c.drawRRect(rrect(318 + q * 46, y + 96 - hh, 348 + q * 46, y + 96, 5), fill((60, 66, 86), al * a))
+        cx, cy = (l + r) / 2, (t + b) / 2 + 30
+        if zoom is not None:
+            fx, fy, k = zoom
+            c.translate((l + r) / 2, (t + b) / 2)
+            c.scale(k, k)
+            c.translate(-(l + (r - l) * fx), -(t + (b - t) * fy))
+        elif scale != 1.0:
+            c.translate(cx, cy)
+            c.scale(scale, scale)
+            c.translate(-cx, -cy)
+        DRAW[key](c, L, box, p, alpha)
         c.restore()
-
-
-DRAW = {"wechat": image, "wecom": video, "feishu": chat, "zoom": wave, "calendar": cal, "github": pr, "notion": note, "gmail": mail}
+    if tag_alpha > 0:
+        if zoom is not None:           # the tag keeps a clean strip of its own tile
+            c.drawRect(rect(l, t, r, t + 112), fill(TONE[key], alpha))
+        tag(c, L, key, l + _TAG["x"], t + _TAG["y"], size=_TAG["size"], alpha=alpha * tag_alpha,
+            dark=DARK[key], mono=mono, caption=(r - l) > 560)
+    c.restore()

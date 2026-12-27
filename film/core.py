@@ -1,10 +1,15 @@
-"""Shared drawing helpers for the Jarvis promo films (Skia + Cinetic stage/lettering)."""
+"""Shared drawing helpers for 《奇点前夜》, the 奇异点 teaser (Skia + Cinetic stage/lettering).
+
+One visual world: washi paper, four steps of one mineral blue, a single vermilion seal.
+Colours are the measured values of the V2-2 「青摺 Aizuri」 mark.
+"""
 import math
 import os
 import sys
 from functools import lru_cache
 from pathlib import Path
 
+import cv2
 import numpy as np
 import skia
 
@@ -21,16 +26,47 @@ INTER = str(ROOT / "fonts/inter/InterVariable.ttf")
 NOTO = str(ROOT / "fonts/NotoSansSC-VF.ttf")
 MONO = str(ROOT / "fonts/DejaVuSansMono.ttf")
 
-WHITE = (245, 245, 247)
-GREY = (134, 134, 139)
-BLUE = (10, 132, 255)
-ACCENT = [(63, 160, 255), (127, 123, 255), (180, 107, 255), (245, 148, 242)]
-# The six thread colours, all taken from the Prism ribbon.
-CYAN, SKY, PERI = (40, 220, 250), (63, 160, 255), (127, 123, 255)
-VIOLET, PINK, ICE = (180, 107, 255), (245, 148, 242), (232, 236, 255)
-MINT, ROYAL = (64, 226, 190), (92, 124, 255)
-PRISM = [CYAN, SKY, PERI, VIOLET, PINK, ICE]
-SURFACE, RAISED = (39, 39, 39), (48, 48, 48)
+# ---------------------------------------------------------------- palette
+def _hex(v):
+    return ((v >> 16) & 255, (v >> 8) & 255, v & 255)
+
+
+# The six fixed printing inks of the mark (Orb.swift, Aizuri.Ink).
+PAPER = _hex(0xF4EEDF)      # 和纸  washi: ground, gutters, horizon
+T1 = _hex(0xC6D3CC)         # 青白  pale      1/2
+T2 = _hex(0x8FADAE)         # 青瓷  celadon   1/4
+T3 = _hex(0x426A7D)         # 石青  azurite   1/8
+T4 = _hex(0x1D3657)         # 藏青  indigo    1/16, ink
+SEAL = _hex(0xDC4A2C)       # 朱印  the one warm colour
+TILES = [T1, T2, T3, T4]
+INK = T4
+BLACK = (0, 0, 0)
+
+
+def _theme(name, **kw):
+    t = {k: _hex(v) for k, v in kw.items()}
+    t.update(name=name, pale=T1, celadon=T2, azurite=T3, indigo=T4, washi=PAPER, seal=SEAL)
+    return t
+
+
+# Semantic papers and inks of the redesigned app (SheetDesign.swift, extension Aizuri):
+# 日昼「青摺纸本」 and 夜色「藏青夜摺」.
+DAY = _theme("day", paper=0xF4EEDF, field=0xF8F4EC, surface=0xFCF9F1, rail=0xE5E9DE,
+             well=0xE8EDE5, selected=0xC6D3CC, gutter=0xF4EEDF, rule=0xC4CEC5, outline=0x9FB2B0,
+             ink=0x1D3657, secondary=0x385968, caption=0x405C69, accent=0x315C70, lake=0x295B79,
+             slate=0x435772, jade=0x2F5E5B, moss=0x455B43, warning=0x744E29, danger=0x9C3020,
+             action=0x1D3657, on_action=0xF8F4EC)
+NIGHT = _theme("night", paper=0x0C1420, field=0x121F31, surface=0x1A2D46, rail=0x121F31,
+               well=0x203750, selected=0x2C4D65, gutter=0x263E5C, rule=0x34506B, outline=0x527187,
+               ink=0xF4EEDF, secondary=0xB7CAD0, caption=0xAEBFC4, accent=0xA1C8D0, lake=0x95C3DA,
+               slate=0xB1C5DD, jade=0x92C9BE, moss=0xB7CEAC, warning=0xE1B87F, danger=0xFFA58B,
+               action=0xBAD1CE, on_action=0x10233C)
+# Four impressions from the quiet edge to the signal (VoiceInk.ramp, Aizuri.heat).
+DAY["ramp"] = [T1, T2, T3, T4]
+NIGHT["ramp"] = [T3, T2, T1, PAPER]
+N0, N1, N2, N3 = NIGHT["paper"], NIGHT["field"], NIGHT["surface"], NIGHT["gutter"]
+MIST = NIGHT["caption"]
+
 CUBIC = skia.SamplingOptions(skia.CubicResampler.Mitchell())
 LINEAR = skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear)
 
@@ -40,9 +76,33 @@ def clamp(x, a=0.0, b=1.0):
     return a if x < a else b if x > b else x
 
 
-def frames(b):
+def beat_f(b):
     """Beats to frames (float)."""
     return b * BEAT * FPS
+
+
+def beat_frame(b):
+    """The whole frame a beat falls on. Cuts and sound cues are both placed with this."""
+    return round(b * BEAT * FPS)
+
+
+def warp(b, at, knots):
+    """Scene time, bent so that the local beats in `knots` fall on exactly the frames their
+    sound cues use.
+
+    A scene starts on a whole frame and a cue sits on a whole frame, but 28.125 frames to the
+    beat means the two roundings can disagree by one frame. `at` is the beat the scene was cut
+    in on; between knots time runs evenly, outside them at the normal rate. Each knot falls a
+    quarter of a frame early, so a shutter centred on the frame sees the whole event on it."""
+    f = b * BEAT * FPS + 0.25
+    f0 = beat_frame(at)
+    xs = [beat_frame(at + k) - f0 for k in knots]
+    if f <= xs[0]:
+        return knots[0] + (f - xs[0]) / (BEAT * FPS)
+    for i in range(len(xs) - 1):
+        if f < xs[i + 1] and xs[i + 1] > xs[i]:
+            return knots[i] + (knots[i + 1] - knots[i]) * (f - xs[i]) / (xs[i + 1] - xs[i])
+    return knots[-1] + (f - xs[-1]) / (BEAT * FPS)
 
 
 def ramp(b, b0, nframes):
@@ -63,33 +123,65 @@ def ein(p, k=2.6):
     return clamp(p) ** k
 
 
+def smooth(p):
+    p = clamp(p)
+    return p * p * p * (p * (6 * p - 15) + 10)
+
+
 def settle(p):
+    """Ease out with one small overshoot."""
     p = clamp(p)
     return 1 - (1 - p) ** 3 * math.cos(4.4 * p)
+
+
+def seg(x, a, b):
+    """Linear 0..1 as x goes from a to b."""
+    return clamp((x - a) / (b - a)) if b != a else float(x >= b)
 
 
 def mix(a, b, p):
     return a + (b - a) * p
 
 
+def lerp_rgb(a, b, p):
+    return tuple(a[i] + (b[i] - a[i]) * p for i in range(3))
+
+
+def pop(b, b0, nframes=10, k=4):
+    """(progress, alpha) for an element that lands at beat b0."""
+    f = (b - b0) * BEAT * FPS
+    return eo(clamp((f + 1) / nframes), k), clamp((f + 2.5) / 3.0)
+
+
+def land(b, nframes=9, amount=0.045):
+    """Scale multiplier and alpha for something that lands on a cut."""
+    f = b * BEAT * FPS
+    p = clamp((f + 1) / nframes)
+    return 1 + amount * (1 - eo(p, 4)), clamp((f + 2.5) / 3.0)
+
+
 # ---------------------------------------------------------------- paint
 def col(rgb, a=1.0):
-    return skia.Color(int(rgb[0]), int(rgb[1]), int(rgb[2]), int(round(255 * clamp(a))))
+    return skia.Color(int(round(rgb[0])), int(round(rgb[1])), int(round(rgb[2])),
+                      int(round(255 * clamp(a))))
 
 
 def fill(rgb, a=1.0):
     return skia.Paint(AntiAlias=True, Color=col(rgb, a))
 
 
-def stroke(rgb, width, a=1.0):
+def stroke(rgb, width, a=1.0, cap=None, join=None):
     p = skia.Paint(AntiAlias=True, Color=col(rgb, a))
     p.setStyle(skia.Paint.kStroke_Style)
     p.setStrokeWidth(width)
+    if cap == "round":
+        p.setStrokeCap(skia.Paint.kRound_Cap)
+        p.setStrokeJoin(skia.Paint.kRound_Join)
+    elif cap == "square":
+        p.setStrokeCap(skia.Paint.kSquare_Cap)
+    if join == "round":
+        p.setStrokeJoin(skia.Paint.kRound_Join)
     return p
-
-
-def accent_shader(x0, x1, y=0.0):
-    return skia.GradientShader.MakeLinear([(x0, y), (x1, y)], [col(c) for c in ACCENT])
 
 
 def rect(l, t, r, b):
@@ -100,8 +192,36 @@ def rrect(l, t, r, b, rad):
     return skia.RRect.MakeRectXY(skia.Rect.MakeLTRB(l, t, r, b), rad, rad)
 
 
+def box(c, l, t, r, b, rgb, a=1.0, rad=0.0):
+    """A flat tile."""
+    if a <= 0 or r <= l or b <= t:
+        return
+    if rad > 0:
+        c.drawRRect(rrect(l, t, r, b, rad), fill(rgb, a))
+    else:
+        c.drawRect(rect(l, t, r, b), fill(rgb, a))
+
+
+def poly_path(pts, close=True):
+    p = skia.Path()
+    p.moveTo(float(pts[0][0]), float(pts[0][1]))
+    for q in pts[1:]:
+        p.lineTo(float(q[0]), float(q[1]))
+    if close:
+        p.close()
+    return p
+
+
+def bokashi(c, l, t, r, b, rgb, a0=1.0, a1=0.0, vertical=True):
+    """A woodblock gradation: one ink wiped from full to nothing across the band."""
+    ends = [(l, t), (l, b)] if vertical else [(l, t), (r, t)]
+    p = skia.Paint(AntiAlias=True)
+    p.setShader(skia.GradientShader.MakeLinear(ends, [col(rgb, a0), col(rgb, a1)]))
+    c.drawRect(rect(l, t, r, b), p)
+
+
 # ---------------------------------------------------------------- type
-_AMBIGUOUS = set("“”‘’·—…")
+_AMBIGUOUS = set("“”‘’·—…《》「」")
 
 
 def _is_cjk(text, i):
@@ -141,7 +261,7 @@ class Text:
         self.clusters = []
         for run_font, sub, start in _runs(text, font):
             if run_font is None:
-                x += space_em * size * len(sub)
+                x += (space_em + (tracking or 0.0)) * size * len(sub)
                 continue
             if run_font == INTER:
                 axes = {"wght": weight, "opsz": 32 if size >= 28 else 14}
@@ -175,9 +295,17 @@ class Text:
         return bb.left(), bb.top(), bb.right(), bb.bottom()
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=4096)
 def text(s, size, weight=600, tracking=None, font=None):
     return Text(s, size, weight, tracking, font)
+
+
+def text_w(s, size, weight=600, tracking=None, font=None):
+    """Width of the visible ink."""
+    if not s.strip():
+        return 0.0
+    t = text(s, size, weight, tracking, font)
+    return t.ink[2] - t.ink[0]
 
 
 def baseline_for(cy, size):
@@ -185,8 +313,8 @@ def baseline_for(cy, size):
     return cy + 0.36 * size
 
 
-def draw_text(c, s, size, cx, cy, *, weight=600, color=WHITE, alpha=1.0, align=0.5,
-              tracking=None, shader=None, blur=0.0, dy=0.0, scale=1.0, font=None):
+def draw_text(c, s, size, cx, cy, *, weight=600, color=INK, alpha=1.0, align=0.5,
+              tracking=None, blur=0.0, dy=0.0, scale=1.0, font=None):
     """align 0.5 centres the visible ink on cx; 0 puts the ink's left edge on cx; 1 the right."""
     if alpha <= 0 or not s.strip():
         return None
@@ -195,9 +323,6 @@ def draw_text(c, s, size, cx, cy, *, weight=600, color=WHITE, alpha=1.0, align=0
     ox = cx - (l + (r - l) * align) * scale
     oy = baseline_for(cy, size * scale) + dy
     p = fill(color, alpha)
-    if shader is not None:
-        p.setShader(shader)
-        p.setAlphaf(clamp(alpha))
     if blur > 0.05:
         p.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, blur))
     c.save()
@@ -208,22 +333,31 @@ def draw_text(c, s, size, cx, cy, *, weight=600, color=WHITE, alpha=1.0, align=0
     return t, ox, oy
 
 
-class Headline:
-    """A line whose word groups arrive at their own beats in reserved positions."""
+def fit_size(s, size, max_w, weight=600):
+    """The size at which s is no wider than max_w."""
+    w = text_w(s, size, weight)
+    return size if w <= max_w else size * max_w / w
 
-    def __init__(self, groups, size, cy, *, cx=W / 2, weight=600, accent=None, color=WHITE,
-                 left=None):
-        self.groups = groups  # [(text, beat_in)]
-        self.size, self.cy, self.cx, self.weight = size, cy, cx, weight
-        self.color = color
-        self.full = "".join(g for g, _ in groups)
+
+class Headline:
+    """A line whose word groups arrive at their own beats in reserved positions.
+
+    groups: [(text, beat_in)] or [(text, beat_in, colour)]. The line is set once; each group
+    lands in its final slot with a few frames of lift and local softness.
+    """
+
+    def __init__(self, groups, size, cy, *, cx=W / 2, weight=600, color=INK, max_w=1680.0,
+                 align=0.5):
+        self.groups = [(g[0], g[1], g[2] if len(g) > 2 else None) for g in groups]
+        self.full = "".join(g for g, _, _ in self.groups)
+        size = fit_size(self.full, size, max_w, weight)
+        self.size, self.cy, self.cx, self.weight, self.color = size, cy, cx, weight, color
         self.t = text(self.full, size, weight)
         l, _, r, _ = self.t.ink
-        self.ox = (cx - (l + r) / 2) if left is None else left - l
+        self.ox = cx - (l + (r - l) * align)
         self.oy = baseline_for(cy, size)
-        self.accent = accent  # index of the accented group
         self.ranges, a = [], 0
-        for g, _ in groups:
+        for g, _, _ in self.groups:
             self.ranges.append((a, a + len(g)))
             a += len(g)
 
@@ -231,237 +365,153 @@ class Headline:
         l, t, r, b = self.t.ink
         return l + self.ox, t + self.oy, r + self.ox, b + self.oy
 
-    def end_x(self, b):
-        """Right edge of the ink that has arrived by beat b."""
-        z = max((r[1] for (g, b_in), r in zip(self.groups, self.ranges) if b >= b_in), default=0)
-        if not z:
-            return None
-        return self.t.span(0, z)[2] + self.ox
-
-    def draw(self, c, b, *, alpha=1.0, accent_at=None, nframes=9, lift=20.0, sweep=14):
-        for i, ((g, b_in), (a, z)) in enumerate(zip(self.groups, self.ranges)):
+    def draw(self, c, b, *, alpha=1.0, nframes=8, lift=16.0, color=None):
+        for (g, b_in, tint), (a, z) in zip(self.groups, self.ranges):
             f = (b - b_in) * BEAT * FPS
             if f < -0.5 or not g.strip():
                 continue
             p = clamp((f + 1) / nframes)
             al = clamp((f + 2.5) / 3.0) * alpha
+            if al <= 0:
+                continue
             dy = (1 - eo(p, 4)) * lift
-            path = self.t.path(a, z)
-            paint = fill(self.color, al)
-            use_accent = i == self.accent and (accent_at is None or b >= accent_at)
-            wipe = 1.0
-            if use_accent and accent_at is not None:
-                wipe = eo(ramp(b, accent_at, sweep), 2.2)  # colour travels across the word
-            sig = (1 - p) * 5.0
+            paint = fill(tint or color or self.color, al)
+            sig = (1 - p) * 4.0
             if sig > 0.1:
                 paint.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, sig))
             c.save()
             c.translate(self.ox, self.oy + dy)
-            if not use_accent or wipe < 1:
-                c.drawPath(path, paint)
-            if use_accent:
-                l, t_, r, b_ = self.t.span(a, z)
-                grad = fill(self.color, al)
-                grad.setShader(accent_shader(l, r))
-                grad.setAlphaf(clamp(al))
-                if sig > 0.1:
-                    grad.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, sig))
-                if wipe < 1:
-                    c.clipRect(rect(l - 4, t_ - 40, l - 4 + (r - l + 8) * wipe, b_ + 40), True)
-                c.drawPath(path, grad)
+            c.drawPath(self.t.path(a, z), paint)
             c.restore()
 
 
-# ---------------------------------------------------------------- plates
-_IMAGES = {}
-
-
-def image(name):
-    if name not in _IMAGES:
-        _IMAGES[name] = skia.Image.open(str(ROOT / "assets/screens" / f"{name}.png"))
-    return _IMAGES[name]
-
-
-class Pose:
-    """Maps a source rectangle of a screenshot onto the stage."""
-
-    def __init__(self, src, cx, cy, scale, anchor=None):
-        self.src, self.scale = src, scale
-        ax, ay = anchor if anchor else ((src[0] + src[2]) / 2, (src[1] + src[3]) / 2)
-        self.tx = cx - ax * scale
-        self.ty = cy - ay * scale
-
-    def pt(self, x, y):
-        return self.tx + x * self.scale, self.ty + y * self.scale
-
-    def box(self):
-        l, t = self.pt(self.src[0], self.src[1])
-        r, b = self.pt(self.src[2], self.src[3])
-        return l, t, r, b
-
-
-def plate(c, img, pose, *, radius=30.0, rsrc=None, alpha=1.0, inner=None, border=0.10,
-          clip=None, base=True):
-    """Draw a rounded viewport onto a real screenshot. inner(c) draws in screenshot pixels.
-    radius is in stage pixels, rsrc in screenshot pixels (to follow a real corner)."""
+def chip(c, s, size, cx, cy, *, color=PAPER, bg=T4, edge=None, alpha=1.0, weight=560, pad=0.62,
+         align=0.5, font=None, scale=1.0, rad=None, h=None):
+    """A small rectangular label (a tile, not a pill). Returns (left, top, right, bottom)."""
+    w = text_w(s, size, weight, None, font) * scale
+    hh = (h if h is not None else size * 1.78) * scale
+    px = size * pad * scale
+    left = cx - (w + 2 * px) * align
+    bx = (left, cy - hh / 2, left + w + 2 * px, cy + hh / 2)
     if alpha <= 0:
+        return bx
+    r = hh * 0.16 if rad is None else rad
+    if bg is not None:
+        c.drawRRect(rrect(*bx, r), fill(bg, alpha))
+    if edge is not None:
+        c.drawRRect(rrect(bx[0] + 1, bx[1] + 1, bx[2] - 1, bx[3] - 1, r),
+                    stroke(edge, 2.0 * scale, alpha))
+    draw_text(c, s, size, left + px, cy, weight=weight, color=color, alpha=alpha, align=0.0,
+              font=font, scale=scale)
+    return bx
+
+
+def tick(c, cx, cy, s, rgb, a=1.0, width=None):
+    """A check mark about 2 s wide."""
+    if a <= 0:
         return
-    s = pose.scale
-    l, t, r, b = pose.src
-    layer = alpha < 0.999
-    if layer:
-        c.saveLayer(None, skia.Paint(Alphaf=clamp(alpha)))
-    c.save()
-    c.translate(pose.tx, pose.ty)
-    c.scale(s, s)
-    rad = rsrc if rsrc is not None else radius / s
-    shape = clip if clip is not None else rrect(l, t, r, b, rad)
-    c.clipRRect(shape, True)
-    if base:
-        c.drawImageRect(img, rect(l, t, r, b), rect(l, t, r, b), CUBIC if s > 0.95 else LINEAR,
-                        skia.Paint(AntiAlias=True))
-    if inner:
-        inner(c)
-    c.restore()
-    if border:
-        c.save()
-        c.translate(pose.tx, pose.ty)
-        c.scale(s, s)
-        c.drawRRect(shape, stroke((255, 255, 255), 1.2 / s, border))
-        c.restore()
-    if layer:
-        c.restore()
+    p = skia.Path()
+    p.moveTo(cx - 0.95 * s, cy + 0.05 * s)
+    p.lineTo(cx - 0.28 * s, cy + 0.68 * s)
+    p.lineTo(cx + 1.0 * s, cy - 0.66 * s)
+    c.drawPath(p, stroke(rgb, width or 0.36 * s, a, cap="square"))
 
 
-def crop(c, img, box, *, scale=1.0, alpha=1.0, dx=0.0, dy=0.0, round_=0.0, circle=False):
-    """Re-draw one element of the screenshot (in screenshot pixels) about its own centre."""
-    if alpha <= 0:
+def cross(c, cx, cy, s, rgb, a=1.0, width=None):
+    if a <= 0:
         return
-    l, t, r, b = box
-    cx, cy = (l + r) / 2, (t + b) / 2
-    c.save()
-    c.translate(cx + dx, cy + dy)
-    c.scale(scale, scale)
-    c.translate(-cx, -cy)
-    if circle:
-        p = skia.Path()
-        p.addCircle(cx, cy, (r - l) / 2)
-        c.clipPath(p, True)
-    elif round_:
-        c.clipRRect(rrect(l, t, r, b, round_), True)
-    paint = skia.Paint(AntiAlias=True)
-    paint.setAlphaf(clamp(alpha))
-    c.drawImageRect(img, rect(l, t, r, b), rect(l, t, r, b), CUBIC, paint)
-    c.restore()
-
-
-def cover(c, box, rgb, a=1.0):
-    c.drawRect(rect(*box), fill(rgb, a))
-
-
-def land(b, nframes=9, amount=0.045):
-    """Scale multiplier and alpha for a plate that lands on a cut."""
-    f = b * BEAT * FPS
-    p = clamp((f + 1) / nframes)
-    return 1 + amount * (1 - eo(p, 4)), clamp((f + 2.5) / 3.0)
+    pen = stroke(rgb, width or 0.34 * s, a, cap="square")
+    c.drawLine(cx - 0.7 * s, cy - 0.7 * s, cx + 0.7 * s, cy + 0.7 * s, pen)
+    c.drawLine(cx - 0.7 * s, cy + 0.7 * s, cx + 0.7 * s, cy - 0.7 * s, pen)
 
 
 # ---------------------------------------------------------------- pointer
-def pointer(c, x, y, scale=2.3, press=0.0):
+def pointer(c, x, y, scale=2.3, press=0.0, night=False):
     pts = [(0, 0), (0, 17.6), (4.3, 13.7), (7.3, 20.7), (10.1, 19.5), (7.1, 12.7), (12.7, 12.7)]
-    path = skia.Path()
-    path.moveTo(*pts[0])
-    for p in pts[1:]:
-        path.lineTo(*p)
-    path.close()
+    path = poly_path(pts)
     c.save()
     c.translate(x, y)
     s = scale * (1 - 0.1 * press)
     c.scale(s, s)
-    sh = fill((0, 0, 0), 0.45)
-    sh.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 1.6))
-    c.save()
-    c.translate(0.6, 1.4)
-    c.drawPath(path, sh)
-    c.restore()
-    c.drawPath(path, fill((16, 16, 18)))
-    w = stroke((255, 255, 255), 1.35)
+    c.drawPath(path, fill(PAPER if night else T4))
+    w = stroke(T4 if night else PAPER, 1.5)
     w.setStrokeJoin(skia.Paint.kRound_Join)
     c.drawPath(path, w)
     c.restore()
 
 
+# ---------------------------------------------------------------- frames
 def to_rgb(surface):
     return np.ascontiguousarray(surface.toarray(colorType=skia.kRGBA_8888_ColorType)[:, :, :3])
 
 
-# ---------------------------------------------------------------- v2 helpers
-def smooth(p):
-    p = clamp(p)
-    return p * p * p * (p * (6 * p - 15) + 10)
+def snapshot(draw, w=W, h=H):
+    """Run draw(canvas) on its own surface and return the picture as an image."""
+    s = skia.Surface(w, h)
+    draw(s.getCanvas())
+    return s.makeImageSnapshot()
 
 
-def seg(x, a, b):
-    """Linear 0..1 as x goes from a to b."""
-    return clamp((x - a) / (b - a)) if b != a else float(x >= b)
+def quad_matrix(src, dst):
+    """Perspective matrix that carries the rectangle src (l, t, r, b) onto four stage points
+    (top left, top right, bottom right, bottom left)."""
+    l, t, r, b = src
+    m = skia.Matrix()
+    ok = m.setPolyToPoly([skia.Point(l, t), skia.Point(r, t), skia.Point(r, b), skia.Point(l, b)],
+                         [skia.Point(float(x), float(y)) for x, y in dst])
+    return m if ok else None
 
 
-def beat_f(b):
-    """Local beats to local frames."""
-    return b * BEAT * FPS
-
-
-def pop(b, b0, nframes=10, k=4):
-    """(progress, alpha) for an element that lands at beat b0."""
-    f = (b - b0) * BEAT * FPS
-    return eo(clamp((f + 1) / nframes), k), clamp((f + 2.5) / 3.0)
-
-
-def glow(c, x, y, r, rgb, a=1.0):
-    """Soft additive disc of light."""
-    if a <= 0.003 or r <= 0.5:
-        return
-    p = skia.Paint(AntiAlias=True)
-    p.setBlendMode(skia.BlendMode.kPlus)
-    p.setShader(skia.GradientShader.MakeRadial(
-        (x, y), r, [col(rgb, a), col(rgb, 0.42 * a), col(rgb, 0)], [0.0, 0.38, 1.0]))
-    c.drawCircle(x, y, r, p)
-
-
-def panel(c, l, t, r, b, rad, *, color=SURFACE, alpha=1.0, border=0.10, shadow=0.0):
-    """A dark product-style surface with a hairline edge."""
+def draw_quad(c, img, dst, *, src=None, alpha=1.0, paint=None):
+    """Draw an image onto a projected quadrilateral."""
     if alpha <= 0:
         return
-    rr = rrect(l, t, r, b, rad)
-    if shadow > 0:
-        sh = fill((0, 0, 0), shadow * alpha)
-        sh.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 22))
-        c.drawRRect(rrect(l, t + 14, r, b + 14, rad), sh)
-    c.drawRRect(rr, fill(color, alpha))
-    if border:
-        c.drawRRect(rr, stroke((255, 255, 255), 1.2, border * alpha))
+    src = src or (0, 0, img.width(), img.height())
+    m = quad_matrix(src, dst)
+    if m is None:
+        return
+    p = paint or skia.Paint(AntiAlias=True)
+    p.setAlphaf(clamp(alpha))
+    c.save()
+    c.concat(m)
+    c.drawImageRect(img, rect(*src), rect(*src), LINEAR, p)
+    c.restore()
 
 
-def chip(c, s, size, cx, cy, *, color=WHITE, bg=None, edge=None, alpha=1.0, weight=560,
-         pad=0.62, align=0.5, font=None, scale=1.0):
-    """A pill label. Returns its (left, top, right, bottom)."""
-    t = text(s, size, weight, None, font)
-    l, _, r, _ = t.ink
-    w = (r - l) * scale
-    h = size * 1.72 * scale
-    px = size * pad * scale
-    left = cx - (w + 2 * px) * align
-    box = (left, cy - h / 2, left + w + 2 * px, cy + h / 2)
-    if alpha <= 0:
-        return box
-    if bg is not None:
-        c.drawRRect(rrect(*box, h / 2), fill(bg, alpha))
-    if edge is not None:
-        c.drawRRect(rrect(*box, h / 2), stroke(edge, 1.4 * scale, 0.75 * alpha))
-    draw_text(c, s, size, left + px, cy, weight=weight, color=color, alpha=alpha, align=0.0,
-              font=font, scale=scale)
-    return box
+# ---------------------------------------------------------------- paper
+@lru_cache(maxsize=1)
+def grain():
+    """Washi: fine tooth, slow mottling and a few long fibres, as a multiplier around 128.
+
+    The frame is multiplied by grain / 128 after exposure, so black stays black and every
+    flat colour keeps its mean.
+    """
+    rng = np.random.default_rng(22)
+    fine = cv2.GaussianBlur(rng.standard_normal((H, W)).astype(np.float32), (0, 0), 0.9)
+    fine /= fine.std()
+    cloud = cv2.GaussianBlur(rng.standard_normal((H // 6, W // 6)).astype(np.float32), (0, 0), 4.0)
+    cloud = cv2.resize(cloud, (W, H), interpolation=cv2.INTER_CUBIC)
+    cloud /= cloud.std()
+    fib = np.zeros((H, W), np.float32)
+    for _ in range(520):
+        x, y = rng.uniform(0, W), rng.uniform(0, H)
+        ang = rng.normal(0.0, 0.5)
+        n = int(rng.uniform(30, 120))
+        bend = rng.normal(0.0, 0.004)
+        pts = []
+        for i in range(n):
+            pts.append((x, y))
+            x += 2.2 * math.cos(ang)
+            y += 2.2 * math.sin(ang)
+            ang += bend
+        cv2.polylines(fib, [np.array(pts, np.int32)], False, float(rng.choice((-1.0, 1.0))),
+                      1, cv2.LINE_AA)
+    fib = cv2.GaussianBlur(fib, (0, 0), 0.7)
+    g = 1.0 + 0.0100 * fine + 0.0042 * cloud + 0.014 * fib
+    g8 = np.clip(np.rint(g * 128.0), 118, 138).astype(np.uint8)
+    return np.ascontiguousarray(np.repeat(g8[:, :, None], 3, axis=2))
 
 
-def lerp_rgb(a, b, p):
-    return tuple(a[i] + (b[i] - a[i]) * p for i in range(3))
+def paper(frame):
+    """Lay the finished frame on washi."""
+    return cv2.multiply(frame, grain(), scale=1.0 / 128.0)

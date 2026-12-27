@@ -1,174 +1,219 @@
-"""The Jarvis Prism, transcribed from the product's Orb.swift and MakeIcon.swift.
+"""V2-2 「青摺 Aizuri」 (归一 / Converge): the mark of 奇异点, drawn from its published geometry.
 
-A closed ribbon of parallel, gently twisted contours. Geometry, blend, twist, conic stops,
-sheen and glints follow the SwiftUI source. The film adds one thing: each contour may start
-as a free thread and travel into its place (`shapes`).
+On a 1024 canvas the tile halves clockwise: 1/2 (left), 1/4 (top right), 1/8 (right),
+1/16 (bottom). What is left of the series is one round dot. Module u = 32; dot r = 160 at
+(656, 656); the horizon ring around it is as wide as every gutter (r = 192); the body is a
+continuous-curvature tile (corner ratio 0.2237, smoothing 0.6). The wordmark is Noto Sans SC
+Bold in 藏青 with the last stroke of 「点」 in 朱印.
+
+The same construction is generalised to any rectangle so that the whole 16:9 frame can fold
+into the mark at the end of the film.
 """
 import math
+from functools import lru_cache
 
-import numpy as np
 import skia
 
-from core import clamp, col, rrect, stroke
+from core import NOTO, PAPER, SEAL, T1, T2, T3, T4, clamp, fill, lt, rect
 
-_OUTER = np.array([
-    117, 64, 131, 70, 137, 78, 151, 80, 189, 85, 211, 102, 210, 133, 209, 159, 192, 179,
-    167, 190, 143, 201, 109, 209, 84, 191, 69, 180, 61, 165, 63, 143, 65, 126, 70, 128,
-    62, 116, 48, 95, 63, 68, 83, 61, 95, 56, 107, 59], float).reshape(-1, 2)
-_HOOK = np.array([
-    137, 85, 148, 85, 155, 92, 155, 103, 155, 115, 155, 126, 155, 136, 155, 163, 137, 179,
-    113, 179, 95, 179, 80, 168, 77, 154, 74, 143, 79, 134, 89, 132, 102, 129, 105, 144,
-    113, 144, 119, 144, 119, 137, 119, 103, 119, 92, 126, 85], float).reshape(-1, 2)
-_THETA = np.arange(24) / 24 * 2 * math.pi
-
-BASE = [(0.13, 0.52, 1), (0.08, 0.88, 0.99), (0.32, 0.57, 1), (0.26, 0.21, 0.94),
-        (0.62, 0.30, 1), (0.96, 0.58, 0.95), (0.38, 0.39, 1), (0.13, 0.52, 1)]
-ICON = [(0.98, 0.93, 1), (0.67, 0.76, 1), (0.28, 0.87, 1), (0.81, 1, 1), (0.60, 0.74, 1),
-        (0.78, 0.90, 1), (1, 1, 1), (0.81, 0.69, 1), (0.98, 0.93, 1)]
-_GLINT_A = [0, 1, 0, 0.07, 1, 0, 0]
+S = 1024.0
+U = 32.0
+DOT_R = 160.0
+RING = 32.0
+CORNER_RATIO = 0.2237
+CORNER_SMOOTH = 0.6
+TONES = (T1, T2, T3, T4)
 
 
-def _c(rgb, a=1.0):
-    return col((rgb[0] * 255, rgb[1] * 255, rgb[2] * 255), a)
-
-
-def _mixf(a, b, p):
-    return a + (b - a) * p
-
-
-def stops(icon=0.0):
-    """Conic stops, blending the in-app palette toward the app-icon palette."""
-    if icon <= 0:
-        return BASE
-    if icon >= 1:
-        return ICON
-    pos = np.linspace(0, 1, 9)
-    src = np.array(BASE)
-    base9 = [tuple(np.interp(p, np.linspace(0, 1, 8), src[:, i]) for i in range(3)) for p in pos]
-    return [tuple(_mixf(base9[i][k], ICON[i][k], icon) for k in range(3)) for i in range(9)]
-
-
-def knots(v, t, moving=True):
-    """The 24 control points of contour v (0 inner hook .. 1 outer) in unit space."""
-    phase = 2 * math.pi * v
-    band = v * v * (3 - 2 * v)
-    s = math.sin(v * math.pi)
-    drift = np.sin(_THETA * 3 + t) * (0.026 if moving else 0.0)
-    blend = band + s * 0.13 * np.sin(_THETA * 2 + phase + t)
-    twist = s * 0.157 * np.sin(phase + _THETA + t)
-    px = (_HOOK[:, 0] + blend * (_OUTER[:, 0] - _HOOK[:, 0]) - 122) / 85
-    py = (_HOOK[:, 1] + blend * (_OUTER[:, 1] - _HOOK[:, 1]) - 132) / 85
-    alpha = -0.115 * band
-    k = twist + math.sin(alpha)
-    return np.stack([px * math.cos(alpha) - k * py + drift,
-                     py * math.cos(alpha) + k * px + drift * 0.5], 1)
-
-
-def loop_path(pts):
-    """Closed path through 24 control points: eight cubic segments."""
+def squircle(x, y, w, h, r, smooth=CORNER_SMOOTH):
+    """Smooth-corner rounded rectangle (line, cubic, arc, cubic, line per corner), as a path."""
     p = skia.Path()
-    p.moveTo(float(pts[0, 0]), float(pts[0, 1]))
-    for i in range(1, 24, 3):
-        a, b, c = pts[i], pts[i + 1], pts[(i + 2) % 24]
-        p.cubicTo(float(a[0]), float(a[1]), float(b[0]), float(b[1]), float(c[0]), float(c[1]))
+    if r <= 0.01:
+        p.addRect(rect(x, y, x + w, y + h))
+        return p
+    budget = min(w, h) / 2
+    r = min(r, budget)
+    pp = min((1 + smooth) * r, budget)
+    sm = min(smooth, budget / r - 1)
+    arc = 90 * (1 - sm)
+    al = math.sin(math.radians(arc / 2)) * r * math.sqrt(2)
+    alpha = (90 - arc) / 2
+    p34 = r * math.tan(math.radians(alpha / 2))
+    beta = 45 * sm
+    cc = p34 * math.cos(math.radians(beta))
+    d = cc * math.tan(math.radians(beta))
+    b = (pp - al - cc - d) / 3
+    a = 2 * b
+    small, cw = skia.Path.ArcSize.kSmall_ArcSize, skia.PathDirection.kCW
+    p.moveTo(x + w - pp, y)
+    p.rCubicTo(a, 0, a + b, 0, a + b + cc, d)
+    p.rArcTo(r, r, 0, small, cw, al, al)
+    p.rCubicTo(d, cc, d, b + cc, d, a + b + cc)
+    p.lineTo(x + w, y + h - pp)
+    p.rCubicTo(0, a, 0, a + b, -d, a + b + cc)
+    p.rArcTo(r, r, 0, small, cw, -al, al)
+    p.rCubicTo(-cc, d, -(b + cc), d, -(a + b + cc), d)
+    p.lineTo(x + pp, y + h)
+    p.rCubicTo(-a, 0, -(a + b), 0, -(a + b + cc), -d)
+    p.rArcTo(r, r, 0, small, cw, -al, -al)
+    p.rCubicTo(-d, -cc, -d, -(b + cc), -d, -(a + b + cc))
+    p.lineTo(x, y + pp)
+    p.rCubicTo(0, -a, 0, -(a + b), d, -(a + b + cc))
+    p.rArcTo(r, r, 0, small, cw, al, -al)
+    p.rCubicTo(cc, -d, b + cc, -d, a + b + cc, -d)
     p.close()
     return p
 
 
-def _sweep(colors, turn, alphas=None):
-    cs = [_c(c, 1.0 if alphas is None else alphas[i]) for i, c in enumerate(colors)]
-    m = skia.Matrix()
-    m.setRotate(math.degrees(turn))
-    return skia.GradientShader.MakeSweep(0, 0, cs, localMatrix=m)
+def converge(l, t, w, h, u):
+    """The halving spiral inside any rectangle.
 
-
-def draw(canvas, cx, cy, radius, t=1.05, *, moving=True, icon=0.0, alpha=1.0, lines=68,
-         shapes=None, weight=1.0, halo=True, bright=1.0, reveal=1.0):
-    """Draw the Prism centred at (cx, cy). radius is the SwiftUI unit radius in pixels.
-
-    shapes(k, v, pts) -> (pts, line_alpha, width_factor) lets a caller move each contour between
-    a free thread and its place in the ribbon. reveal grows the mark from the inner hook outward.
+    Returns the four tiles (1/2, 1/4, 1/8, 1/16), the last cell and its centre. On a square
+    of 1024 with u = 32 these are exactly the tiles of the mark.
     """
-    if alpha <= 0.002 or radius <= 0.5:
-        return
-    canvas.save()
-    canvas.translate(cx, cy)
-    canvas.scale(radius, radius)
-    cols = stops(icon)
-    if halo:
-        inner_a = _mixf(0.23, 0.03, icon)
-        sh = skia.GradientShader.MakeRadial(
-            (0, 0), 1.0,
-            [_c((0.35, 0.34, 0.84), inner_a * alpha), _c(BASE[1], 0.08 * alpha),
-             _c(BASE[3], 0.16 * alpha), _c(BASE[3], 0)], [0.23, 0.49, 0.74, 1.0])
-        canvas.drawCircle(0, 0, 1.0, skia.Paint(AntiAlias=True, Shader=sh))
-    base_op = _mixf(0.19, 0.36, icon)
-    glint_op = _mixf(0.51, 0.71, icon)
-    white_op = _mixf(0.33, 0.53, icon)
-    width = (1.58 / lines + 0.009) * weight
-    pen = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style)
-    shown = reveal * lines
-    for k in range(lines + 1):
-        vis = clamp(shown - k + 1)
-        if vis <= 0:
+    hw, hh = w / 2, h / 2
+    x0, y0 = l + hw + u, t + hh + u
+    cw, ch = (hw - 2 * u) / 2, (hh - 2 * u) / 2
+    return dict(
+        tiles=[(l, t, l + hw, t + h), (x0, t, l + w, t + hh), (x0 + cw + u, y0, l + w, t + h),
+               (x0, y0 + ch + u, x0 + cw, t + h)],
+        cell=(x0, y0, x0 + cw, y0 + ch), centre=(x0 + cw / 2, y0 + ch / 2), u=u)
+
+
+def dot_radius(h, u):
+    """Radius of the dot for a mosaic of height h: 160 / 1024 of the side on the square."""
+    return DOT_R / S * h
+
+
+def draw_mosaic(c, l, t, w, h, *, u=None, corner=1.0, tiles=(1.0, 1.0, 1.0, 1.0), ring=1.0,
+                dot=1.0, tones=TONES, paper=PAPER, seal=SEAL, alpha=1.0, body=True, dot_r=None,
+                centre=None):
+    """The mark's construction on any rectangle.
+
+    corner 0..1 goes from square corners to the mark's continuous corner. tiles are the
+    coverages of the four tiles (0 = not printed yet), ring and dot scale the horizon and the
+    dot (0 = absent, 1 = full size). With w = h, u = h / 32 and everything at 1 this is the
+    V2-2 icon.
+    """
+    if alpha <= 0:
+        return None
+    u = h * U / S if u is None else u
+    g = converge(l, t, w, h, u)
+    r = CORNER_RATIO * min(w, h) * clamp(corner)
+    layer = alpha < 0.999
+    if layer:
+        c.saveLayer(rect(l - 2, t - 2, l + w + 2, t + h + 2), skia.Paint(Alphaf=clamp(alpha)))
+    c.save()
+    c.clipPath(squircle(l, t, w, h, r), True)
+    if body:
+        c.drawRect(rect(l, t, l + w, t + h), fill(paper))
+    for (a, b, cc, d), tone, k in zip(g["tiles"], tones, tiles):
+        if k > 0:
+            c.drawRect(rect(a, b, cc, d), fill(tone, k))
+    cx, cy = centre or g["centre"]
+    rr = dot_radius(h, u) if dot_r is None else dot_r
+    if ring > 0:
+        c.drawCircle(cx, cy, (rr + u) * ring, fill(paper))
+    if dot > 0:
+        c.drawCircle(cx, cy, rr * dot, fill(seal))
+    c.restore()
+    if layer:
+        c.restore()
+    return g
+
+
+def draw_mark(c, x, y, size, alpha=1.0):
+    """The V2-2 icon with its top left corner at (x, y)."""
+    return draw_mosaic(c, x, y, size, size, alpha=alpha)
+
+
+def draw_live(c, x, y, size, phase, energy=0.52, alpha=1.0):
+    """The mark while the product is at work: its gutters breathe and the dot pulses
+    (AizuriPlate.draw: gap = u (1 + 0.20 e sin p), r = 160 + 11 e sin(p - pi/3))."""
+    k = size / S
+    gap = U * (1 + 0.20 * energy * math.sin(phase)) * k
+    r = (DOT_R + 11 * energy * math.sin(phase - math.pi / 3)) * k
+    g = converge(x, y, size, size, U * k)
+    return draw_mosaic(c, x, y, size, size, u=gap, dot_r=r, centre=g["centre"], alpha=alpha)
+
+
+# ---------------------------------------------------------------- wordmark
+def _contours(path):
+    out, cur = [], None
+    it = skia.Path.Iter(path, False)
+    while True:
+        v, pts = it.next()
+        if v == skia.Path.kDone_Verb:
             break
-        v = k / lines
-        phase = 2 * math.pi * v
-        pts = knots(v, t, moving)
-        la, wm = 1.0, 1.0
-        if shapes is not None:
-            pts, la, wm = shapes(k, v, pts)
-            if la <= 0.002:
-                continue
-        la *= vis
-        path = loop_path(pts)
-        sheen = 0.5 + 0.5 * math.cos(phase * 2.25 - t * 0.65)
-        turn = 0.20 * math.sin(t) + 0.35 * math.sin(phase - 1.2) + v * 0.36
-        pen.setShader(_sweep(cols, turn))
-        pen.setAlphaf(min(1.0, (base_op + 0.12 * sheen) * alpha * la * bright
-                          * (1 + (1 - wm) * 2.4)))
-        pen.setStrokeWidth(width * wm)
-        canvas.drawPath(path, pen)
-        if k % 4 == 0 or k == lines:
-            pen.setShader(_sweep([(1, 1, 1)] * 7, t * 0.56 + v * 2.15, _GLINT_A))
-            pen.setAlphaf(min(1.0, glint_op * (0.57 + 0.43 * sheen) * alpha * la))
-            pen.setStrokeWidth((0.013 + 0.009 * sheen) * weight * max(0.45, wm))
-            canvas.drawPath(path, pen)
-        if k in (0, lines, lines // 3, lines * 4 // 5):
-            canvas.drawPath(path, stroke((255, 255, 255), 0.008 * weight, white_op * alpha * la))
-    canvas.restore()
+        if v == skia.Path.kMove_Verb:
+            cur = skia.Path()
+            cur.moveTo(pts[0])
+            out.append(cur)
+        elif v == skia.Path.kLine_Verb:
+            cur.lineTo(pts[1])
+        elif v == skia.Path.kQuad_Verb:
+            cur.quadTo(pts[1], pts[2])
+        elif v == skia.Path.kConic_Verb:
+            cur.conicTo(pts[1], pts[2], it.conicWeight())
+        elif v == skia.Path.kCubic_Verb:
+            cur.cubicTo(pts[1], pts[2], pts[3])
+        elif v == skia.Path.kClose_Verb:
+            cur.close()
+    return out
 
 
-def tile(canvas, cx, cy, size, alpha=1.0):
-    """The rounded icon plate from MakeIcon.swift. size is the visible square's edge."""
-    if alpha <= 0.002:
-        return
-    u = size / 844.0
-    half = 422 * u
-    rr = rrect(cx - half, cy - half, cx + half, cy + half, 196 * u)
-    p = skia.Paint(AntiAlias=True)
-    p.setShader(skia.GradientShader.MakeLinear(
-        [(cx - half, cy - half), (cx + half, cy + half)],
-        [_c((0.23, 0.36, 0.98)), _c((0.30, 0.20, 0.91)), _c((0.05, 0.09, 0.32))]))
-    p.setAlphaf(clamp(alpha))
-    canvas.drawRRect(rr, p)
-    inset = 3 * u
-    canvas.drawRRect(rrect(cx - half + inset, cy - half + inset, cx + half - inset,
-                           cy + half - inset, 193 * u), stroke((255, 255, 255), 6 * u, 0.33 * alpha))
+@lru_cache(maxsize=1)
+def _wordmark_unit():
+    """「奇异点」 at 1 em with the pen at the origin: (ink path, accent path, right edge).
+
+    Tracking 0.05 em, weight 700. The last stroke of 点 is the right-most of its four feet.
+    """
+    line = lt.shape(NOTO, "奇异点", tracking=0.05, axes={"wght": 700})
+    placed = line.place(1000.0, 0.0, 0.0)
+    ink, accent = skia.Path(), skia.Path()
+    for cl in placed.clusters:
+        if cl.text != "点":
+            ink.addPath(cl.path)
+            continue
+        parts = _contours(cl.path)
+        bb = cl.path.computeTightBounds()
+        feet = [q for q in parts if q.computeTightBounds().top() > bb.top() + 0.6 * bb.height()]
+        last = max(feet, key=lambda q: q.computeTightBounds().centerX())
+        for q in parts:
+            (accent if q is last else ink).addPath(q)
+    right = max(ink.computeTightBounds().right(), accent.computeTightBounds().right())
+    return ink, accent, right / 1000.0
 
 
-def icon_centre(cx, cy, size):
-    """Where the Prism sits on the tile, and its unit radius (MakeIcon.swift)."""
-    u = size / 844.0
-    return cx - 25 * u, cy + 18 * u, 0.48 * 710 * u
+def wordmark_paths(x, centre_y, em):
+    """Outlines of 「奇异点」 for a pen at x with the ideograph body centred on centre_y."""
+    ink, accent, right = _wordmark_unit()
+    m = skia.Matrix.MakeAll(em / 1000.0, 0, x, 0, em / 1000.0, centre_y + 0.382 * em, 0, 0, 1)
+    a, b = skia.Path(), skia.Path()
+    ink.transform(m, a)
+    accent.transform(m, b)
+    return a, b, x + right * em
 
 
-def orb(canvas, cx, cy, radius, t, alpha=1.0, bright=1.0):
-    """The living in-app orb: the same ribbon in the in-app palette, with a soft bloom."""
-    if alpha <= 0.002:
-        return
-    from core import glow
-    glow(canvas, cx, cy, radius * 1.9, (66, 96, 255), 0.20 * alpha)
-    glow(canvas, cx, cy, radius * 1.2, (40, 200, 250), 0.10 * alpha)
-    draw(canvas, cx, cy, radius, t, moving=True, icon=0.0, alpha=alpha, lines=42, weight=1.25,
-         bright=1.9 * bright)
+def lockup_size(icon):
+    """(width, height) of the horizontal lockup for an icon of this side."""
+    _, _, right = _wordmark_unit()
+    return icon * 1.25 + right * icon * 0.5, icon
+
+
+def draw_lockup(c, cx, cy, icon, *, alpha=1.0, word=1.0, ink=T4, seal=SEAL, icon_alpha=1.0,
+                dx=0.0):
+    """Icon and wordmark, centred on (cx, cy) by their complete visible extent.
+
+    word (0..1) is the wordmark's opacity; dx slides the wordmark while it arrives.
+    Returns (icon left, icon top, wordmark left, right edge).
+    """
+    w, _ = lockup_size(icon)
+    x, y = cx - w / 2, cy - icon / 2
+    if icon_alpha > 0:
+        draw_mark(c, x, y, icon, alpha * icon_alpha)
+    a, b, right = wordmark_paths(x + icon * 1.25 + dx, cy, icon * 0.5)
+    if word > 0 and alpha > 0:
+        c.drawPath(a, fill(ink, alpha * word))
+        c.drawPath(b, fill(seal, alpha * word))
+    return x, y, x + icon * 1.25, right

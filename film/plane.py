@@ -1,7 +1,8 @@
-"""A folded paper plane in real perspective.
+"""A folded paper plane in real perspective, printed in the film's inks.
 
-Four light-catching faces (two wings, two sides of the keel) share the nose and the fuselage
-hinge. The camera sits at the origin and looks down +z; a point (x, y, z) lands on the stage at
+Four faces (two wings, two sides of the keel) share the nose and the fuselage hinge. The paper
+is washi and celadon; the nose and the first third of the keel ridge carry the seal. The
+camera sits at the origin and looks down +z; a point (x, y, z) lands on the stage at
 (W/2 + F x / z, H/2 + F y / z). Faces are clipped against the near plane, so the plane can fly
 straight through the lens.
 """
@@ -10,16 +11,17 @@ import math
 import numpy as np
 import skia
 
-from core import H, W, clamp, col, lerp_rgb, stroke
+from core import H, PAPER, SEAL, T1, T2, T3, T4, W, clamp, fill, lerp_rgb, stroke
 
 F = 1400.0          # focal length in pixels: at z = F one unit is one pixel
 ZN = 46.0           # near plane
 LIGHT = np.array([-0.30, -0.58, -0.76])
 LIGHT = LIGHT / np.linalg.norm(LIGHT)
+SURF = (252, 249, 241)
+FIELD = (248, 244, 236)
 
-# (deep, light) per face: left wing, left keel side, right keel side, right wing
-FACES = [((18, 67, 241), (158, 250, 255)), ((7, 16, 95), (53, 99, 249)),
-         ((11, 37, 148), (41, 213, 255)), ((60, 33, 204), (51, 189, 255))]
+# (shade, lit) per face: left wing, left keel side, right keel side, right wing
+FACES = [(T2, SURF), (T3, T2), (lerp_rgb(T3, T4, 0.55), T3), (lerp_rgb(T2, T1, 0.4), SURF)]
 TIP_L, TIP_R, KEEL, NOSE = 1, 5, 3, 0
 
 
@@ -62,6 +64,10 @@ def project(p):
     return np.stack([W / 2 + F * p[:, 0] / z, H / 2 + F * p[:, 1] / z], 1)
 
 
+def unproject(x, y, z):
+    return np.array([(x - W / 2) * z / F, (y - H / 2) * z / F, z])
+
+
 def clip(poly, zn=ZN):
     """Sutherland-Hodgman against z >= zn."""
     out = []
@@ -86,12 +92,13 @@ def _path(pts):
     return p
 
 
-def draw(canvas, pos, fwd, up, size, *, bank=0.0, fold=1.0, dihedral=0.0, alpha=1.0,
-         pleats=True, flat=0.0):
+def draw(canvas, pos, fwd, up, size, *, bank=0.0, fold=1.0, dihedral=0.0, alpha=1.0, flat=0.0,
+         night=False, seal=1.0, edge=1.0, lattice=0.0, flat_rgb=FIELD):
     """Draw the plane. Returns its camera-space vertices (for tails and trails).
 
-    flat (0..1) blends the shading toward the flat blue of the product's send glyph, so the
-    button can become the plane without a jump.
+    flat (0..1) blends every face toward one paper colour, so the flat glyph on the dispatch
+    button can become the plane without a jump. seal (0..1) is how much of the nose is inked.
+    lattice (0..1) rules the wings like a paper door, for the moment they fill the frame.
     """
     f, r, n = basis(fwd, up, bank)
     world = place(model(fold, dihedral), pos, f, r, n, size)
@@ -100,7 +107,7 @@ def draw(canvas, pos, fwd, up, size, *, bank=0.0, fold=1.0, dihedral=0.0, alpha=
     tris = [(0, i, i + 1) for i in range(1, 5)]
     order = sorted(range(4), key=lambda i: -float(np.mean(world[list(tris[i]), 2])))
     px = max(1.0, size * F / max(ZN, float(pos[2])))    # rough size on the stage
-    glyph = (0, 147, 255)
+    line = PAPER if night else T4
     for i in order:
         a, b, d = world[list(tris[i])]
         poly = clip([a, b, d])
@@ -108,44 +115,50 @@ def draw(canvas, pos, fwd, up, size, *, bank=0.0, fold=1.0, dihedral=0.0, alpha=
             continue
         nrm = np.cross(b - a, d - a)
         nrm = nrm / max(1e-9, np.linalg.norm(nrm))
-        lam = abs(float(nrm @ LIGHT))
-        deep, light = FACES[i]
+        lam = abs(float(nrm @ LIGHT)) ** 1.15
+        shade, lit = FACES[i]
+        rgb = lerp_rgb(lerp_rgb(shade, lit, clamp(lam * 1.25)), flat_rgb, flat)
+        path = _path(project(poly))
+        canvas.drawPath(path, fill(rgb, alpha))
         wing = i in (0, 3)
-        shade = lerp_rgb(deep, light, lam * lam * 0.82)
-        gleam = lerp_rgb(shade, (247, 255, 255), lam * 0.81 if wing else 0.18)
-        cols = [lerp_rgb(k, glyph, flat) for k in (deep, shade, gleam, light)]
-        p2 = project(poly)
-        pn, pq, po = project(a)[0], project(b)[0], project(d)[0]
-        paint = skia.Paint(AntiAlias=True)
-        paint.setShader(skia.GradientShader.MakeLinear(
-            [(float(pq[0]), float(pq[1])), (float(pn[0]), float(pn[1]))],
-            [col(k, alpha) for k in cols], [0.0, 0.32, 0.8, 1.0]))
-        path = _path(p2)
-        canvas.drawPath(path, paint)
-        if flat < 1:
-            # a specular band travels down each fold
-            band = project((d * 0.46 + b * 0.54)[None])[0] if (d[2] > ZN and b[2] > ZN) else po
-            sp = skia.Paint(AntiAlias=True)
-            g = 0.32 * alpha * (1 - flat)
-            sp.setShader(skia.GradientShader.MakeLinear(
-                [(float(pq[0]), float(pq[1])), (float(pn[0]), float(pn[1]))],
-                [col((255, 255, 255), 0.12 * g), col((255, 255, 255), 0.86 * g),
-                 col((255, 255, 255), 0.05 * g)]))
+        if seal > 0 and a[2] > ZN:
+            k = 0.30 * seal
+            tip = clip([a, a + (b - a) * k, a + (d - a) * k])
+            if len(tip) >= 3:
+                canvas.drawPath(_path(project(tip)), fill(lerp_rgb(SEAL, (190, 58, 34), 0.0 if wing else 0.35),
+                                                          alpha * (1 - 0.0 * flat)))
+        if lattice > 0 and wing and b[2] > ZN and d[2] > ZN and a[2] > ZN:
             canvas.save()
             canvas.clipPath(path, True)
-            canvas.drawPath(_path([pn, pq, band]), sp)
-            if pleats and wing and px > 90:
-                # fine contours across the wing, the same parallel lines as the ribbon
-                pen = stroke((178, 236, 255), max(0.8, min(1.8, px * 0.004)), 0.16 * alpha * (1 - flat))
-                for j in range(1, 15):
-                    v = j / 15
-                    s = project((d * v + b * (1 - v))[None])[0]
-                    canvas.drawLine(float(s[0]), float(s[1]), float(pn[0]), float(pn[1]), pen)
+            pen = stroke(T3, max(1.0, px * 0.0022), 0.55 * lattice * alpha)
+            pa = project(a[None])[0]
+            for j in range(1, 9):
+                v = j / 9.0
+                s = project((d * v + b * (1 - v))[None])[0]
+                canvas.drawLine(float(s[0]), float(s[1]), float(pa[0]), float(pa[1]), pen)
+            for v in (0.34, 0.6, 0.84):
+                p0 = project((a + (b - a) * v)[None])[0]
+                p1 = project((a + (d - a) * v)[None])[0]
+                canvas.drawLine(float(p0[0]), float(p0[1]), float(p1[0]), float(p1[1]), pen)
             canvas.restore()
-            edge = stroke((248, 250, 255), max(0.9, min(3.0, px * 0.005)), 0.74 * alpha * (1 - flat))
-            edge.setStrokeJoin(skia.Paint.kRound_Join)
-            canvas.drawPath(path, edge)
+        if edge > 0 and flat < 1:
+            pen = stroke(line, max(1.0, min(3.2, px * 0.0052)), (0.34 if night else 0.9) * edge * alpha * (1 - flat))
+            pen.setStrokeJoin(skia.Paint.kRound_Join)
+            canvas.drawPath(path, pen)
+    if seal > 0 and flat < 1:        # the seal ridge down the keel
+        a, kq = world[NOSE], world[KEEL]
+        seg_ = clip([a, a + (kq - a) * 0.42 * seal, a + (kq - a) * 0.42 * seal])
+        if len(seg_) >= 2 and a[2] > ZN:
+            p0, p1 = project(np.array([seg_[0]]))[0], project(np.array([seg_[1]]))[0]
+            canvas.drawLine(float(p0[0]), float(p0[1]), float(p1[0]), float(p1[1]),
+                            stroke(SEAL, max(1.4, min(5.0, px * 0.008)), alpha * (1 - flat), cap="round"))
     return world
+
+
+def glyph_poly(fwd, pos, size):
+    """Stage outline of the flat dart for a pose (used to match the button's glyph)."""
+    f, r, n = basis(fwd, (0.0, 0.0, -1.0), 0.0)
+    return project(place(model(0.0, 0.0), pos, f, r, n, size))
 
 
 # ---------------------------------------------------------------- a flight path in time

@@ -1,20 +1,20 @@
 #!/usr/bin/env python
-"""Contact sheet of chosen frames straight from the scene function (no encode).
+"""Contact sheet of chosen frames straight from the scene functions (no encode).
 
   python sheet.py --cut main --lang zh --beats 0 0.5 2 4 --out work/sheet.png
-  python sheet.py --cut main --lang en --frames 1350 1351 1352 --cols 3 --out work/sheet.png
+  python sheet.py --cut main --lang en --frames 1730 1731 1732 --cols 3 --out work/sheet.png
 """
 import argparse
 
 import cv2
 import numpy as np
 
-from core import BEAT, FPS, st
-from film import make_scene
+from core import BEAT, FPS
+from film import frame_image, make_scene
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--cut", default="main")
-ap.add_argument("--lang", default="en")
+ap.add_argument("--lang", default="zh")
 ap.add_argument("--frames", nargs="*", type=int, default=[])
 ap.add_argument("--beats", nargs="*", type=float, default=[])
 ap.add_argument("--range", nargs=3, type=int, metavar=("FIRST", "LAST", "STEP"))
@@ -29,14 +29,12 @@ if a.range:
 cuts = set(starts[1:])
 tiles = []
 for f in frames:
-    img = cv2.cvtColor(st.expose(scene, f, FPS, samples, 0.42, f in cuts), cv2.COLOR_RGB2BGR)
+    img = cv2.cvtColor(frame_image(scene, samples, cuts, f), cv2.COLOR_RGB2BGR)
     h = round(a.width * img.shape[0] / img.shape[1])
     t = cv2.resize(img, (a.width, h), interpolation=cv2.INTER_AREA)
-    label = f"{f}  {f / FPS:.2f}s  b{f / FPS / BEAT:.2f}"
-    cv2.putText(t, label, (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1, cv2.LINE_AA)
-    cv2.rectangle(t, (0, 0), (a.width - 1, h - 1), (60, 60, 60), 1)
+    cv2.putText(t, f"{f}  {f / FPS:.2f}s  b{f / FPS / BEAT:.2f}", (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                (40, 60, 230), 1, cv2.LINE_AA)
     tiles.append(t)
 while len(tiles) % a.cols:
     tiles.append(np.zeros_like(tiles[0]))
-rows = [np.hstack(tiles[i:i + a.cols]) for i in range(0, len(tiles), a.cols)]
-cv2.imwrite(a.out, np.vstack(rows))
+cv2.imwrite(a.out, np.vstack([np.hstack(tiles[i:i + a.cols]) for i in range(0, len(tiles), a.cols)]))

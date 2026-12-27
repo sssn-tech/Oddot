@@ -2,6 +2,10 @@ node_modules/
 .venv/
 __pycache__/
 .DS_Store
-_jarvis_ref/
 *.pyc
+# reference material synced into the workspace: never commit
+_jarvis_ref/
+_v22_aizuri_ref/
+# renders and scratch
 film/work/
+*.mp4
