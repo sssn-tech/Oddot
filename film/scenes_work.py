@@ -146,8 +146,8 @@ def pane_frame(c, th, L, agent, box, *, focused=False, remote=False, alpha=1.0, 
     w = 1.5 * K if focused else ui.RULE * K
     c.drawRRect(rrect(l + w / 2, t + w / 2, r - w / 2, b - w / 2, 8 * K - w / 2),
                 stroke(th["accent"] if focused else th["rule"], w, alpha))
-    so.badge(c, th, agent, l + 34, t + 27, 36, alpha)
-    draw_text(c, so.AGENT_NAME[agent], 25, l + 62, t + 27, weight=640, color=th["ink"], alpha=alpha, align=0)
+    so.badge(c, th, agent, l + 37, t + 27, 42, alpha)
+    draw_text(c, so.AGENT_NAME[agent], 25, l + 68, t + 27, weight=640, color=th["ink"], alpha=alpha, align=0)
     name = L["host_remote"] if remote else L["host_local"]
     size = 19
     wn = text_w(name, size, 600) + size * 1.55
@@ -177,12 +177,12 @@ def reply(c, th, L, agent, box, title, body, p, alpha=1.0, big=1.0):
         return
     a = pa * alpha
     y = t + 216
-    so.badge(c, th, agent, l + 50, y, 48, a)
-    draw_text(c, so.AGENT_NAME[agent], 23, l + 88, y - 12, weight=640, color=th["ink"], alpha=a, align=0)
+    so.badge(c, th, agent, l + 50, y, 56, a)
+    draw_text(c, so.AGENT_NAME[agent], 23, l + 92, y - 12, weight=640, color=th["ink"], alpha=a, align=0)
     size = fit_size(title, 44 * big, r - l - 120, 640)
-    draw_text(c, title, size, l + 88, y + 44 + (1 - pr) * 10, weight=640, color=th["ink"], alpha=a, align=0)
+    draw_text(c, title, size, l + 92, y + 44 + (1 - pr) * 10, weight=640, color=th["ink"], alpha=a, align=0)
     size = fit_size(body, 27 * big, r - l - 120, 480)
-    draw_text(c, body, size, l + 88, y + 100 + (1 - pr) * 10, weight=480, color=th["secondary"], alpha=a, align=0)
+    draw_text(c, body, size, l + 92, y + 100 + (1 - pr) * 10, weight=480, color=th["secondary"], alpha=a, align=0)
 
 
 # ---------------------------------------------------------------- the wide view
@@ -280,7 +280,7 @@ def s_board(c, b, L, th=DAY, remote=False):
         pr, pa = pop(b, 0.25 + 0.25 * i, 9)
         if pa > 0:      # the reviewer's badge crosses over and signs it
             x = mix(r + 40, r - 196, eo(pr, 3))
-            so.badge(c, th, by, x, y, 50, pa * al)
+            so.badge(c, th, by, x, y, 58, pa * al)
             ui.check_disc(c, th, r - 112, y, 26, alpha=pa * al, k=settle(pr))
     pr, pa = pop(b, 1.25, 9)
     if pa > 0:
@@ -504,7 +504,7 @@ def s_accept(c, b, L, th=NIGHT, remote=True, caption=None, cap_b=0.0, clock=None
         size = fit_size(s, 46 * k, 640, 640)
         draw_text(c, s, size, l + 176, y - 16, weight=640, color=th["ink"], alpha=al * (0.45 + 0.55 * pa), align=0)
         for j, ag in enumerate(by):
-            so.badge(c, th, ag, l + 196 + j * 50, y + 38, 40, al * (0.4 + 0.6 * pa))
+            so.badge(c, th, ag, l + 200 + j * 58, y + 40, 48, al * (0.4 + 0.6 * pa))
         if pa > 0:
             ui.check_disc(c, th, r - 116, y, 38, alpha=pa * al, k=settle(pr))
     pr, pa = pop(b, 2 * step + 0.25, 10)
@@ -525,8 +525,8 @@ def s_ready(c, b, L, th=NIGHT, remote=True, caption=None, cap_b=0.0):
         lane_ = L["demo_a"] if agent in ("codex", "deepseek") else L["demo_b"]
         pr, pa = pop(b, 0.12 * so.AGENTS.index(agent), 9)
         y = t + 232
-        so.badge(c, th, agent, l + 50, y, 48, pa)
-        draw_text(c, so.AGENT_NAME[agent], 23, l + 88, y - 12, weight=640, color=th["ink"], alpha=pa, align=0)
+        so.badge(c, th, agent, l + 50, y, 56, pa)
+        draw_text(c, so.AGENT_NAME[agent], 23, l + 92, y - 12, weight=640, color=th["ink"], alpha=pa, align=0)
         ui.check_disc(c, th, l + 108, y + 62, 20, alpha=pa, k=settle(pr))
         draw_text(c, f"{lane_} · {L['st_done']}", 36, l + 142, y + 62, weight=640, color=th["ink"], alpha=pa, align=0)
 
@@ -571,6 +571,6 @@ def s_handover(c, b, L, th=NIGHT, caption=None, cap_b=0.0, span=4.0):
     ui.glyph(c, "lock", x + 16, y, 30, th["secondary"], al)
     draw_text(c, L["cloud_keep"], 28, x + 42, y, weight=500, color=th["secondary"], alpha=al, align=0)
     for j, ag in enumerate(so.AGENTS):
-        so.badge(c, th, ag, r - 76 - j * 58, y, 46, al)
+        so.badge(c, th, ag, r - 78 - j * 62, y, 52, al)
     if caption:
         Headline(L[caption], 92 * k, 142, color=th["ink"]).draw(c, b - cap_b)

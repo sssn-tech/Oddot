@@ -1,13 +1,12 @@
 #!/usr/bin/env python
-"""《奇点前夜》: timelines and the picture renderer.
+"""《奇点前夜》: the picture renderer. It writes the delivery encode directly.
 
-  python film.py --cut main --lang zh --out work/main-zh.picture.mp4
-  python film.py --cut social --lang en --still 0 120 480 --out work/stills
+  python film.py --out work/out/qiyidian-promo-zh.picture.mp4
+  python film.py --still 0 120 480 --out work/stills
 """
 import argparse
 import json
 import subprocess as sp
-import threading
 from pathlib import Path
 
 import cv2
@@ -16,7 +15,7 @@ import skia
 
 from core import BEAT, FPS, H, W, beat_frame, paper, st, to_rgb  # noqa: F401  (beat_frame is re-exported)
 from copy_deck import DECKS
-from timeline import CUTS, cut, still_from
+from timeline import CUTS, cut, protect, still_from
 
 
 def make_scene(name, lang):
@@ -63,136 +62,110 @@ def frame_image(scene, samples, cuts, i):
 
 
 TAGS = ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
-SQUARE = ["-vf", "setsar=1"]     # raw video carries no pixel aspect ratio; say it again for the encoder
-# Raw yuv420p in: it must carry the same tags as the output asks for. Untagged, ffmpeg takes
-# it for another matrix and quietly converts it on the way to the encoder.
-RAW = ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", f"{W}x{H}", "-framerate", str(FPS)] + TAGS
 FF = ["ffmpeg", "-hide_banner", "-v", "error"]
+CRF = 19
+HOLD_Q, SKIP_Q = 13, 50
 
 
-def x264(qp):
-    """Constant quantiser, no B-frames, a long GOP and no weighted prediction: nothing in the
-    encoder keeps working on a picture that has stopped moving. (Weighted prediction compares
-    source frames, sees the decoded keyframe as a hair flatter than the rendered one, and
-    would code a correction for it.)"""
-    return ["-c:v", "libx264", "-threads", "3", "-preset", "medium", "-qp", str(qp), "-bf", "0", "-g", "600",
-            "-forced-idr", "1", "-x264-params", "weightp=0"]
+def x264(crf, zones):
+    """The delivery encode, made straight from the rendered frames: one quality target, with
+    the detail kept where a compressor likes to smear it (flat papers with grain, thin lines
+    in fast motion). No weighted prediction: it compares source frames, sees a decoded
+    keyframe as a hair flatter than the rendered one, and would code a correction for a
+    picture that has stopped moving.
+
+    zones are (first frame, last frame, setting): b=<factor> spends more bits there, q=<qp>
+    fixes the quantiser."""
+    z = "/".join(f"{a},{b},{how}" for a, b, how in zones)
+    return ["-c:v", "libx264", "-threads", "4", "-preset", "slow", "-level:v", "4.2", "-refs:v", "4",
+            "-crf", str(crf), "-g", "300", "-forced-idr", "1", "-x264-params",
+            "aq-mode=1:aq-strength=0.65:psy-rd=1.0,0.12:deblock=-1,-1:weightp=0:rc-lookahead=40"
+            + (f":zones={z}" if z else "")]
 
 
-def key_picture(yuv, qp):
-    """What a decoder shows for this picture coded as a keyframe."""
-    h264 = sp.run(FF + RAW + ["-i", "pipe:0", "-frames:v", "1", "-an"] + SQUARE + TAGS + x264(qp)
-                  + ["-f", "h264", "pipe:1"], input=yuv, stdout=sp.PIPE, check=True).stdout
-    out = sp.run(FF + ["-f", "h264", "-i", "pipe:0", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p",
-                       "pipe:1"], input=h264, stdout=sp.PIPE, check=True).stdout
-    if len(out) != len(yuv):
-        raise RuntimeError("Could not decode the hold's keyframe.")
-    return out
-
-
-def held_frames(path, start, key):
-    """Decode the hold from its keyframe `start`. Returns (keyframe decodes to `key`,
-    frames after it identical to each other, frames after it, largest difference in levels
-    between the keyframe and the frames after it)."""
-    size = len(key)
+def held_frames(path, start):
+    """Decode the file from frame `start` to its end. Returns (frames identical to the last
+    one counting back from the end, frames decoded, largest difference in levels between
+    frame `start` and the last frame)."""
     p = sp.Popen(FF + ["-i", str(path), "-vf", f"select='gte(n,{start})'", "-vsync", "0", "-f", "rawvideo",
                        "-pix_fmt", "yuv420p", "pipe:1"], stdout=sp.PIPE)
-    first = p.stdout.read(size)
-    ref, same, count = None, 0, 0
+    size = W * H * 3 // 2
+    frames = []
     while True:
         buf = p.stdout.read(size)
         if len(buf) < size:
             break
-        ref = buf if ref is None else ref
-        count += 1
-        same += buf == ref
+        frames.append(buf)
     p.wait()
-    step = 0
-    if ref is not None:
-        step = int(np.abs(np.frombuffer(ref, np.uint8).astype(np.int16)
-                          - np.frombuffer(first, np.uint8).astype(np.int16)).max())
-    return first == key, same, count, step
+    if not frames:
+        return 0, 0, 255
+    same = 0
+    for buf in reversed(frames):
+        if buf != frames[-1]:
+            break
+        same += 1
+    step = int(np.abs(np.frombuffer(frames[0], np.uint8).astype(np.int16)
+                      - np.frombuffer(frames[-1], np.uint8).astype(np.int16)).max())
+    return same, len(frames), step
 
 
-def encode(scene, out, seconds, samples, cuts, qp, first=0, last=None, still=None):
-    """Same Rec.709 pipeline as Cinetic's stage.render, in two steps so the last hold can be
-    made exact: the frames are converted to yuv420p once, then coded.
+def encode(scene, out, seconds, samples, cuts, crf=CRF, first=0, last=None, still=None, zones=(), keys=(),
+           ref=None):
+    """Render and code the delivery picture in one pass (the Rec.709 pipeline of Cinetic's
+    stage.render, with the delivery encoder on the end of it).
 
-    still is the frame the film comes to rest on. That frame is coded as a keyframe, and every
-    frame after it is given to the encoder as the picture that keyframe decodes to. There is
-    then nothing left to code, so the frames after the keyframe decode bit for bit as one
-    picture, which a rate-controlled encode of paper grain never does. (The keyframe itself can
-    differ from them by one level in a few pixels of the bottom row: 1080 lines are padded to
-    1088, and the padding is settled by the first frame that follows.) Returns the number of
-    identical frames after the keyframe, read back from the finished file, or None when the
-    hold is not in the range."""
+    still is the frame the film comes to rest on. It is coded as a keyframe at a fine
+    quantiser; every frame after it is the same rendered picture, coded at a quantiser so
+    coarse that nothing of the difference between that picture and its keyframe survives, so
+    each one is skipped and decodes bit for bit as the keyframe did. The hold is read back
+    from the finished file and the encode fails if it is not one picture. keys are further
+    frames forced to keyframes; zones as in x264(). ref also writes the same frames without
+    loss, for measuring the delivery against them. Returns the number of frames at the end
+    that decode identically, or None when the hold is not in the range."""
     vf = ("scale=in_range=full:out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,"
           "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709")
     cuts = set(cuts)
     total = round(seconds * FPS)
     last = total if last is None else min(last, total)
     hold = still is not None and first <= still < last - 1
-    size = W * H * 3 // 2
-    conv = sp.Popen(FF + ["-f", "rawvideo", "-pix_fmt", "rgb24", "-video_size", f"{W}x{H}", "-framerate", str(FPS),
-                          "-i", "pipe:0", "-an", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1"],
-                    stdin=sp.PIPE, stdout=sp.PIPE)
-    key = ["-force_key_frames", f"expr:eq(n,{still - first})"] if hold else []
-    enc = sp.Popen(FF + ["-y"] + RAW + ["-i", "pipe:0", "-an"] + SQUARE + TAGS + x264(qp) + key
-                   + ["-movflags", "+faststart", str(out)], stdin=sp.PIPE)
-    state = {}
-
-    def pump():
-        try:
-            n = first
-            while True:
-                buf = conv.stdout.read(size)
-                if len(buf) < size:
-                    break
-                enc.stdin.write(buf)
-                if hold and n == still:
-                    state["held"] = key_picture(buf, qp)
-                    for _ in range(still + 1, last):
-                        enc.stdin.write(state["held"])
-                n += 1
-            state["frames"] = n - first
-        except BaseException as e:                       # noqa: BLE001  (reported by the caller)
-            state["error"] = e
-            conv.kill()
-        finally:
-            try:
-                enc.stdin.close()
-            except OSError:
-                pass
-
-    th = threading.Thread(target=pump)
-    th.start()
+    zones = [(a - first, b - first, how) for a, b, how in zones if first <= a and b < last]
+    forced = [k - first for k in keys if first < k < last]
+    if hold:
+        zones += [(still - first, still - first, f"q={HOLD_Q}"), (still - first + 1, last - first - 1, f"q={SKIP_Q}")]
+        forced.append(still - first)
+    key = ["-force_key_frames", "expr:" + "+".join(f"eq(n,{k})" for k in forced)] if forced else []
+    cmd = (FF + ["-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-video_size", f"{W}x{H}", "-framerate", str(FPS),
+                 "-i", "pipe:0", "-an", "-vf", vf] + TAGS + x264(crf, zones) + key
+           + ["-movflags", "+faststart", str(out)])
+    if ref:
+        cmd += ["-an", "-vf", vf] + TAGS + ["-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-qp", "0",
+                                             str(ref)]
+    enc = sp.Popen(cmd, stdin=sp.PIPE)
     try:
         rest = None
         for i in range(first, still + 1 if hold else last):
             rest = frame_image(scene, samples, cuts, i)
-            conv.stdin.write(rest.tobytes())
-        if hold and not np.array_equal(frame_image(scene, samples, cuts, last - 1), rest):
-            raise RuntimeError(f"The picture is still moving after frame {still}.")
+            enc.stdin.write(rest.tobytes())
+        if hold:
+            if not np.array_equal(frame_image(scene, samples, cuts, last - 1), rest):
+                raise RuntimeError(f"The picture is still moving after frame {still}.")
+            held = rest.tobytes()
+            for _ in range(still + 1, last):
+                enc.stdin.write(held)
     finally:
         try:
-            conv.stdin.close()
+            enc.stdin.close()
         except OSError:
             pass
-        th.join()
-        bad = conv.wait() != 0
-        bad = enc.wait() != 0 or bad
-    if "error" in state:
-        raise RuntimeError("Picture encoder failed.") from state["error"]
+        bad = enc.wait() != 0
     if bad:
         raise RuntimeError("Picture encoder failed.")
     if not hold:
         return None
-    exact, same, count, step = held_frames(out, still - first, state["held"])
-    if not exact:
-        raise RuntimeError("The hold's keyframe did not decode to the picture it was copied from.")
-    if count != last - still - 1 or same != count or step > 1:
-        raise RuntimeError(f"The hold is not one picture: {same} of {count} frames identical "
-                           f"({last - still - 1} expected), keyframe off by {step} levels.")
+    same, count, step = held_frames(out, still - first)
+    if count != last - still or same < count - 1 or step > 1:
+        raise RuntimeError(f"The hold is not one picture: {same} of {count} frames identical, "
+                           f"keyframe off by {step} levels.")
     return same
 
 
@@ -202,7 +175,8 @@ def main():
     ap.add_argument("--lang", choices=DECKS, default="zh")
     ap.add_argument("--out", required=True)
     ap.add_argument("--still", nargs="*", type=int)
-    ap.add_argument("--qp", type=int, default=16)
+    ap.add_argument("--crf", type=int, default=CRF)
+    ap.add_argument("--ref", help="also write the frames without loss here (to measure the delivery against)")
     ap.add_argument("--range", nargs=2, type=int, metavar=("FIRST", "LAST"),
                     help="render only frames FIRST..LAST-1 (a proof; the file starts at FIRST)")
     a = ap.parse_args()
@@ -218,7 +192,9 @@ def main():
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     first, last = a.range if a.range else (0, None)
-    held = encode(scene, out, seconds, samples, starts[1:], a.qp, first, last, still_from(a.cut))
+    zones, keys = protect()
+    held = encode(scene, out, seconds, samples, starts[1:], a.crf, first, last, still_from(a.cut), zones, keys,
+                  a.ref)
     print(json.dumps({"picture": str(out), "seconds": seconds, "cuts": starts,
                       "hold_keyframe": still_from(a.cut), "hold_identical_frames": held}))
 

@@ -1,234 +1,81 @@
 {
   "qiyidian-promo-zh.mp4": {
     "file": "qiyidian-promo-zh.mp4",
-    "frames": 2826,
-    "seconds": 47.1,
+    "frames": 2683,
+    "seconds": 44.71666666666667,
     "cut_frame": 1730,
     "cut_s": 28.8333,
     "cut_beat": 61.5,
     "music_cut_s": 28.82812,
     "music_before_cut_offset_ms": 0.0,
-    "music_before_cut_corr": 0.9771,
+    "music_before_cut_corr": 0.9772,
     "tape_stop_s": [
       28.8281,
       29.4481
     ],
-    "black_frames": [
-      1868,
-      1913
+    "shut_frame": 1797,
+    "shut_s": 29.95,
+    "lid_click_s": 29.9505,
+    "lid_click_vs_shut_ms": 0.46,
+    "seam_light_frame": 1797,
+    "seam_light_vs_shut_frames": 0,
+    "seam_red_px_from_shut_minus_6": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      5560,
+      5627,
+      6139,
+      6190,
+      4402,
+      3896,
+      0,
+      0,
+      0,
+      0
     ],
-    "black_s": [
-      31.1333,
-      31.9
-    ],
-    "black_seconds": 0.7667,
-    "black_luma_max": 0,
-    "lid_click_s": 31.1331,
-    "lid_click_vs_black_ms": -0.25,
-    "silence_s": [
-      31.2573,
-      31.8813
-    ],
-    "silence_seconds": 0.624,
-    "first_light_frame": 1914,
-    "first_light_s": 31.9,
-    "first_light_sound_s": 31.8984,
-    "resume_frame": 2053,
-    "resume_frame_s": 34.21667,
-    "resume_beat": 73.0,
-    "resume_beat_s": 34.21875,
+    "escape_seconds": 1.9167,
+    "resume_frame": 1912,
+    "resume_frame_s": 31.86667,
+    "resume_beat": 68.0,
+    "resume_beat_s": 31.86667,
     "music_resume_offset_ms": 0.0,
-    "music_resume_corr": 0.8694,
-    "music_resume_s": 34.21875,
-    "music_resume_vs_frame_ms": 2.083,
-    "gap_seconds": 5.3906,
-    "folds_land_frames": [
-      2559,
-      2588,
-      2616,
-      2644
+    "music_resume_corr": 0.8826,
+    "music_resume_s": 31.86667,
+    "music_resume_vs_frame_ms": 0.0,
+    "gap_seconds": 3.0385,
+    "open_land_frames": [
+      14,
+      28,
+      42,
+      56
     ],
-    "dot_frame": 2672,
-    "dot_s": 44.5333,
-    "hold_keyframe": 2747,
-    "hold_keyframe_s": 45.7833,
+    "folds_land_frames": [
+      2418,
+      2446,
+      2474,
+      2503
+    ],
+    "dot_frame": 2531,
+    "dot_s": 42.1833,
+    "hold_keyframe": 2604,
+    "hold_keyframe_s": 43.4,
     "still_tail_frames": 79,
     "still_tail_seconds": 1.317,
-    "still_exact_frames": 78,
-    "still_exact_seconds": 1.3
-  },
-  "qiyidian-promo-en.mp4": {
-    "file": "qiyidian-promo-en.mp4",
-    "frames": 2826,
-    "seconds": 47.1,
-    "cut_frame": 1730,
-    "cut_s": 28.8333,
-    "cut_beat": 61.5,
-    "music_cut_s": 28.82812,
-    "music_before_cut_offset_ms": 0.0,
-    "music_before_cut_corr": 0.977,
-    "tape_stop_s": [
-      28.8281,
-      29.4481
-    ],
-    "black_frames": [
-      1868,
-      1913
-    ],
-    "black_s": [
-      31.1333,
-      31.9
-    ],
-    "black_seconds": 0.7667,
-    "black_luma_max": 0,
-    "lid_click_s": 31.1331,
-    "lid_click_vs_black_ms": -0.25,
-    "silence_s": [
-      31.2573,
-      31.8813
-    ],
-    "silence_seconds": 0.624,
-    "first_light_frame": 1914,
-    "first_light_s": 31.9,
-    "first_light_sound_s": 31.8984,
-    "resume_frame": 2053,
-    "resume_frame_s": 34.21667,
-    "resume_beat": 73.0,
-    "resume_beat_s": 34.21875,
-    "music_resume_offset_ms": 0.0,
-    "music_resume_corr": 0.8692,
-    "music_resume_s": 34.21875,
-    "music_resume_vs_frame_ms": 2.083,
-    "gap_seconds": 5.3906,
-    "folds_land_frames": [
-      2559,
-      2588,
-      2616,
-      2644
-    ],
-    "dot_frame": 2672,
-    "dot_s": 44.5333,
-    "hold_keyframe": 2747,
-    "hold_keyframe_s": 45.7833,
-    "still_tail_frames": 79,
-    "still_tail_seconds": 1.317,
-    "still_exact_frames": 78,
-    "still_exact_seconds": 1.3
-  },
-  "qiyidian-social-15s.mp4": {
-    "file": "qiyidian-social-15s.mp4",
-    "frames": 900,
-    "seconds": 15.0,
-    "cut_frame": 436,
-    "cut_s": 7.2667,
-    "cut_beat": 15.5,
-    "music_cut_s": 7.26562,
-    "music_before_cut_offset_ms": 0.0,
-    "music_before_cut_corr": 0.9752,
-    "tape_stop_s": [
-      7.2656,
-      7.7656
-    ],
-    "black_frames": [
-      502,
-      529
-    ],
-    "black_s": [
-      8.3667,
-      8.8333
-    ],
-    "black_seconds": 0.4667,
-    "black_luma_max": 0,
-    "lid_click_s": 8.3664,
-    "lid_click_vs_black_ms": -0.25,
-    "silence_s": [
-      8.4907,
-      8.8147
-    ],
-    "silence_seconds": 0.324,
-    "first_light_frame": 530,
-    "first_light_s": 8.8333,
-    "first_light_sound_s": 8.8317,
-    "resume_frame": 619,
-    "resume_frame_s": 10.31667,
-    "resume_beat": 22.0,
-    "resume_beat_s": 10.3125,
-    "music_resume_offset_ms": 0.0,
-    "music_resume_corr": 0.9307,
-    "music_resume_s": 10.3125,
-    "music_resume_vs_frame_ms": -4.167,
-    "gap_seconds": 3.0469,
-    "folds_land_frames": [
-      717,
-      731,
-      745,
-      759
-    ],
-    "dot_frame": 773,
-    "dot_s": 12.8833,
-    "hold_keyframe": 821,
-    "hold_keyframe_s": 13.6833,
-    "still_tail_frames": 79,
-    "still_tail_seconds": 1.317,
-    "still_exact_frames": 78,
-    "still_exact_seconds": 1.3
-  },
-  "qiyidian-social-15s-en.mp4": {
-    "file": "qiyidian-social-15s-en.mp4",
-    "frames": 900,
-    "seconds": 15.0,
-    "cut_frame": 436,
-    "cut_s": 7.2667,
-    "cut_beat": 15.5,
-    "music_cut_s": 7.26562,
-    "music_before_cut_offset_ms": 0.0,
-    "music_before_cut_corr": 0.9754,
-    "tape_stop_s": [
-      7.2656,
-      7.7656
-    ],
-    "black_frames": [
-      502,
-      529
-    ],
-    "black_s": [
-      8.3667,
-      8.8333
-    ],
-    "black_seconds": 0.4667,
-    "black_luma_max": 0,
-    "lid_click_s": 8.3664,
-    "lid_click_vs_black_ms": -0.25,
-    "silence_s": [
-      8.4907,
-      8.8147
-    ],
-    "silence_seconds": 0.324,
-    "first_light_frame": 530,
-    "first_light_s": 8.8333,
-    "first_light_sound_s": 8.8317,
-    "resume_frame": 619,
-    "resume_frame_s": 10.31667,
-    "resume_beat": 22.0,
-    "resume_beat_s": 10.3125,
-    "music_resume_offset_ms": 0.0,
-    "music_resume_corr": 0.9307,
-    "music_resume_s": 10.3125,
-    "music_resume_vs_frame_ms": -4.167,
-    "gap_seconds": 3.0469,
-    "folds_land_frames": [
-      717,
-      731,
-      745,
-      759
-    ],
-    "dot_frame": 773,
-    "dot_s": 12.8833,
-    "hold_keyframe": 821,
-    "hold_keyframe_s": 13.6833,
-    "still_tail_frames": 79,
-    "still_tail_seconds": 1.317,
-    "still_exact_frames": 78,
-    "still_exact_seconds": 1.3
+    "still_exact_frames": 79,
+    "still_exact_seconds": 1.317,
+    "click_frame": 2334,
+    "click_s": 38.9,
+    "megabytes": 20.88,
+    "picture_vs_rendered_frames": {
+      "frames": 2683,
+      "psnr_y_mean": 48.19,
+      "psnr_y_min": 42.06,
+      "psnr_y_min_frame": 339,
+      "ssim_all": 0.992783
+    }
   }
 }

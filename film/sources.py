@@ -3,8 +3,9 @@
 The marks are the supplied 256 px brand marks (WeChat, WeCom and the four agents) and six
 60 px tiles lifted from the product's connector page (see assets/icons/README.md). Each mark
 exists twice: as supplied, for the world outside the product, and as a single-ink aizuri
-impression, used once a source has been drawn into the product's own context. They are shown
-only to say which app or agent a thing came from.
+impression, used once a source has been drawn into the product's own context. The four agent
+badges keep their supplied colours throughout. They are shown only to say which app or agent
+a thing came from.
 """
 from functools import lru_cache
 
@@ -89,20 +90,21 @@ def icon(c, key, cx, cy, size, alpha=1.0, mono=0.0, edge=(196, 206, 197), ground
 
 
 def badge(c, th, key, cx, cy, size, alpha=1.0, lit=1.0):
-    """An agent's badge: the supplied mark printed in one ink on a small paper tile."""
+    """An agent's badge: the supplied mark in its own colours on a small white-paper tile, so
+    the four can be told apart at a glance in either theme."""
     if alpha <= 0 or size < 2:
         return
     night = th["name"] == "night"
-    _, printed = _images(key)
+    native, _ = _images(key)
     dst = rect(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2)
     rad = size * 0.24
-    c.drawRRect(skia.RRect.MakeRectXY(dst, rad, rad), fill(FIELD if not night else PAPER, alpha))
-    g = size * 0.17
+    c.drawRRect(skia.RRect.MakeRectXY(dst, rad, rad), fill((252, 251, 247), alpha))
+    g = size * 0.15
     p = skia.Paint(AntiAlias=True)
     p.setAlphaf(clamp(alpha * (0.35 + 0.65 * lit)))
-    c.drawImageRect(printed, rect(0, 0, printed.width(), printed.height()),
+    c.drawImageRect(native, rect(0, 0, native.width(), native.height()),
                     rect(dst.left() + g, dst.top() + g, dst.right() - g, dst.bottom() - g), LINEAR, p)
     w = max(0.8, size * 0.03)
     c.drawRRect(skia.RRect.MakeRectXY(rect(dst.left() + w / 2, dst.top() + w / 2, dst.right() - w / 2,
                                            dst.bottom() - w / 2), rad - w / 2, rad - w / 2),
-                stroke(th["rule"] if not night else th["outline"], w, alpha))
+                stroke(th["outline"], w, alpha))

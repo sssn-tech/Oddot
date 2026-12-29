@@ -1,13 +1,15 @@
 """Act one: one project, eight fragments. The frame is cut in half, and in half again.
 
-Every hard cut slices a tile off the picture and drops another app into it, clockwise, until
-three halvings have made eight equal panels that share nothing but their gutters. Then the
-panels shuffle, and no arrangement fits.
+It opens on a small folded sheet that opens out into the first fragment, the photo of the
+whiteboard. Then every hard cut slices a tile off the picture and drops another app into it,
+clockwise, until three halvings have made eight equal panels that share nothing but their
+gutters. Then the panels shuffle, and no arrangement fits.
 """
 import math
 
 import fragments as fr
-from core import H, PAPER, W, Headline, beat_f, clamp, eo, fill, mix, rect
+import scenes_a6 as a6
+from core import H, PAPER, W, Headline, beat_f, clamp, eo, fill, mix, rect, snapshot
 
 G = 20.0                                   # the paper gutter
 XS = [(0.0, 465.0), (485.0, 950.0), (970.0, 1435.0), (1455.0, 1920.0)]
@@ -15,7 +17,7 @@ HALF = [(0.0, 950.0), (970.0, 1920.0)]
 ROWS = [(0.0, 530.0), (550.0, 1080.0)]
 FULL = (0.0, 0.0, float(W), float(H))
 # (beat in, key, where it enters from)
-ENTER = [(0.0, "wechat", None), (2.0, "wecom", "r"), (4.0, "feishu", "b"), (5.0, "zoom", "b"),
+ENTER = [(0.0, "wechat", None), (3.0, "wecom", "r"), (4.0, "feishu", "b"), (5.0, "zoom", "b"),
          (6.0, "calendar", "r"), (7.0, "github", "r"), (8.0, "notion", "r"), (8.5, "gmail", "r")]
 TOP = ["wechat", "calendar", "wecom", "github"]
 BOTTOM = ["zoom", "gmail", "feishu", "notion"]
@@ -40,6 +42,23 @@ def layout(stage):
     if stage >= 7:
         lay.update(zoom=(0, 550, 465, 1080), gmail=(485, 550, 950, 1080))
     return lay
+
+
+OPENED = 2.0                               # the beat the folded sheet is fully open
+_OPEN = {}
+
+
+def opening(L):
+    """The first picture as it stands when the sheet has opened."""
+    key = L["code"]
+    if key not in _OPEN:
+        _OPEN[key] = snapshot(lambda cv: s_mosaic(cv, OPENED, L))
+    return _OPEN[key]
+
+
+def s_open(c, b, L):
+    """The first shot: the closing fold of the film, opened (scenes_a6.s_unfold)."""
+    a6.s_unfold(c, b, L, opening(L), fr.dot_on_stage())
 
 
 def s_mosaic(c, b, L, off=0.0, rate=1.0):

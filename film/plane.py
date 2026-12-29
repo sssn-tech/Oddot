@@ -83,6 +83,17 @@ def clip(poly, zn=ZN):
     return out
 
 
+def clip_line(p, q, zn=ZN):
+    """The part of the segment pq in front of the near plane, or None."""
+    if p[2] < zn and q[2] < zn:
+        return None
+    if p[2] < zn:
+        p = p + (q - p) * ((zn - p[2]) / (q[2] - p[2]))
+    elif q[2] < zn:
+        q = q + (p - q) * ((zn - q[2]) / (p[2] - q[2]))
+    return p, q
+
+
 def _path(pts):
     p = skia.Path()
     p.moveTo(float(pts[0][0]), float(pts[0][1]))
@@ -127,19 +138,17 @@ def draw(canvas, pos, fwd, up, size, *, bank=0.0, fold=1.0, dihedral=0.0, alpha=
             if len(tip) >= 3:
                 canvas.drawPath(_path(project(tip)), fill(lerp_rgb(SEAL, (190, 58, 34), 0.0 if wing else 0.35),
                                                           alpha * (1 - 0.0 * flat)))
-        if lattice > 0 and wing and b[2] > ZN and d[2] > ZN and a[2] > ZN:
+        if lattice > 0 and wing:
             canvas.save()
             canvas.clipPath(path, True)
-            pen = stroke(T3, max(1.0, px * 0.0022), 0.55 * lattice * alpha)
-            pa = project(a[None])[0]
-            for j in range(1, 9):
-                v = j / 9.0
-                s = project((d * v + b * (1 - v))[None])[0]
-                canvas.drawLine(float(s[0]), float(s[1]), float(pa[0]), float(pa[1]), pen)
-            for v in (0.34, 0.6, 0.84):
-                p0 = project((a + (b - a) * v)[None])[0]
-                p1 = project((a + (d - a) * v)[None])[0]
-                canvas.drawLine(float(p0[0]), float(p0[1]), float(p1[0]), float(p1[1]), pen)
+            pen = stroke(T3, max(1.0, min(3.0, px * 0.0022)), 0.55 * lattice * alpha)
+            rules = [(d * (j / 9.0) + b * (1 - j / 9.0), a) for j in range(1, 9)]
+            rules += [(a + (b - a) * v, a + (d - a) * v) for v in (0.34, 0.6, 0.84)]
+            for p, q in rules:          # clipped at the near plane: the nose may be past the lens
+                part = clip_line(p, q)
+                if part is not None:
+                    (x0, y0), (x1, y1) = project(np.array(part))
+                    canvas.drawLine(float(x0), float(y0), float(x1), float(y1), pen)
             canvas.restore()
         if edge > 0 and flat < 1:
             pen = stroke(line, max(1.0, min(3.2, px * 0.0052)), (0.34 if night else 0.9) * edge * alpha * (1 - flat))
@@ -161,40 +170,72 @@ def glyph_poly(fwd, pos, size):
     return project(place(model(0.0, 0.0), pos, f, r, n, size))
 
 
-# ---------------------------------------------------------------- a flight path in time
-class Path3:
-    """Catmull-Rom through (t, x, y, z) keys. Evaluates position and heading at any time."""
+# ---------------------------------------------------------------- a flight that obeys its own motion
+class Flight:
+    """A paper plane that flies like one.
 
-    def __init__(self, keys):
-        k = np.array(keys, float)
-        self.t, self.p = k[:, 0], k[:, 1:]
-        m = np.zeros_like(self.p)
-        m[1:-1] = (self.p[2:] - self.p[:-2]) / (self.t[2:] - self.t[:-2])[:, None]
-        m[0] = (self.p[1] - self.p[0]) / (self.t[1] - self.t[0])
-        m[-1] = (self.p[-1] - self.p[-2]) / (self.t[-1] - self.t[-2])
-        self.m = m
+    `route` is a list of camera-space points. A C2 spline runs through them (chord-length
+    parameter), and the plane walks it at the relative speed given by `speed` knots (path time,
+    factor), scaled so the point `route[lens_i]` is reached at `t_lens`. The nose is always on
+    the tangent. The roll is that of a coordinated turn: the lift points along the acceleration
+    minus gravity (`up` is the world's up as the camera sees it), capped at `bank_max` and eased
+    over `sigma` (path time) either side, because a roll takes time. `level` = (t0, t1) rolls the
+    wings level over that span, for a straight final run.
+    """
 
-    def pos(self, t):
-        t = float(min(max(t, self.t[0]), self.t[-1]))
-        i = int(min(len(self.t) - 2, max(0, np.searchsorted(self.t, t) - 1)))
-        h = self.t[i + 1] - self.t[i]
-        s = (t - self.t[i]) / h
-        h00, h10 = 2 * s ** 3 - 3 * s ** 2 + 1, s ** 3 - 2 * s ** 2 + s
-        h01, h11 = -2 * s ** 3 + 3 * s ** 2, s ** 3 - s ** 2
-        return (h00 * self.p[i] + h10 * h * self.m[i] + h01 * self.p[i + 1] + h11 * h * self.m[i + 1])
+    def __init__(self, route, lens_i, speed, t_lens, t_end, up, g=1500.0, bank_max=math.radians(64.0),
+                 sigma=0.3, level=None, n=7001):
+        from scipy.interpolate import CubicSpline
+        from scipy.ndimage import gaussian_filter1d
+        p = np.asarray(route, float)
+        u = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))])
+        self.cs = CubicSpline(u, p, bc_type="natural")
+        uu = np.linspace(0.0, u[-1], 40001)
+        pp = self.cs(uu)
+        ss = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pp, axis=0), axis=1))])
+        s_lens = float(np.interp(u[lens_i], uu, ss))
+        self.t = np.linspace(0.0, t_end, n)
+        self.dt = self.t[1] - self.t[0]
+        kt, kv = zip(*speed)
+        v = np.maximum(CubicSpline(kt, kv, bc_type="clamped")(self.t), 0.05)
+        cum = np.concatenate([[0.0], np.cumsum((v[1:] + v[:-1]) / 2 * self.dt)])
+        cum *= s_lens / cum[int(round(t_lens / self.dt))]
+        uu_t = np.interp(np.minimum(cum, ss[-1]), ss, uu)
+        self.p = self.cs(uu_t)
+        d1 = self.cs(uu_t, 1)
+        self.f = d1 / np.linalg.norm(d1, axis=1)[:, None]
+        vel = np.gradient(self.p, self.dt, axis=0)
+        acc = np.gradient(vel, self.dt, axis=0)
+        self.speed = np.linalg.norm(vel, axis=1)
+        up = np.asarray(up, float)
+        lvl = up[None, :] - (self.f @ up)[:, None] * self.f
+        self.lvl = lvl / np.linalg.norm(lvl, axis=1)[:, None]
+        self.side = np.cross(self.f, self.lvl)
+        lift = acc + g * up[None, :]
+        bank = np.arctan2(np.einsum("ij,ij->i", lift, self.side), np.einsum("ij,ij->i", lift, self.lvl))
+        bank = bank_max * np.tanh(bank / bank_max)
+        self.bank = gaussian_filter1d(bank, sigma / self.dt, mode="nearest")
+        if level is not None:                       # rolled out, wings level, for a straight run
+            k = np.clip((self.t - level[0]) / (level[1] - level[0]), 0.0, 1.0)
+            self.bank *= 1.0 - k * k * (3 - 2 * k)
 
-    def vel(self, t, e=0.02):
-        return (self.pos(t + e) - self.pos(t - e)) / (2 * e)
+    def _i(self, t):
+        return float(min(max(t, 0.0), self.t[-1])) / self.dt
+
+    def _lerp(self, arr, t):
+        x = self._i(t)
+        i = min(int(x), len(self.t) - 2)
+        w = x - i
+        return arr[i] * (1 - w) + arr[i + 1] * w
 
     def pose(self, t):
-        """(position, forward, up hint, bank) with the plane rolling into its turns."""
-        p = self.pos(t)
-        v = self.vel(t)
-        f = v / max(1e-9, np.linalg.norm(v))
-        w = clamp((-f[2] - 0.25) / 0.6)              # heading at the lens: show it head-on
-        w = w * w * (3 - 2 * w)
-        up = np.array([0.0, -w, -(1 - w)])
-        a = (self.vel(t + 0.12) - self.vel(t - 0.12)) / 0.24
-        side = np.cross(f, up)
-        bank = math.atan(float(a @ side) / 1500.0) * 0.7
-        return p, f, up, bank
+        """(position, forward, up) at path time t; up already carries the roll."""
+        p = self._lerp(self.p, t)
+        f = self._lerp(self.f, t)
+        f = f / np.linalg.norm(f)
+        b = float(self._lerp(self.bank, t))
+        lv = self._lerp(self.lvl, t)
+        lv = lv - (lv @ f) * f
+        lv = lv / np.linalg.norm(lv)
+        sd = np.cross(f, lv)
+        return p, f, lv * math.cos(b) + sd * math.sin(b)

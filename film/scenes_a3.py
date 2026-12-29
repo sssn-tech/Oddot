@@ -7,13 +7,15 @@ button of a to-do row. The screens are staged in the redesigned app's print gram
 """
 import math
 
+import skia
 
 import mark
 import nature as na
 import sources as so
 import ui
-from core import (BEAT, DAY, MONO, PAPER, SEAL, W, Headline, beat_f, clamp, draw_text, eio, eo,
-                  fill, fit_size, land, mix, pointer, pop, rect, rrect, stroke, text_w)
+from core import (BEAT, DAY, MONO, PAPER, SEAL, T4, W, Headline, baseline_for, beat_f, clamp, draw_text,
+                  eio, eo, fill, fit_size, land, lerp_rgb, mix, pointer, pop, rect, rrect, stroke, text, text_w,
+                  tick)
 
 K = 2.4
 TH = DAY
@@ -134,6 +136,10 @@ BTN = (1546.0, 728.0)
 BTN_SIZE = 112.0
 EV_Y = 906.0
 EV_STEP = 76.0
+# The scope of the task, as a select control: what was asked, preset to the default answer.
+CHIP = (1194.0, 694.0, 1466.0, 762.0)
+MENU = (1118.0, 778.0, 1586.0, 1042.0)
+MENU_ROW = 82.0
 # The second framing: a hard cut closer to the row and its button (z = 1).
 ZOOM_B = 1.22
 PIVOT = (W / 2, 728.0)
@@ -161,8 +167,73 @@ def evidence_x(i):
     return W / 2 - 3.5 * EV_STEP + i * EV_STEP + 120
 
 
-def task_row(c, L, alpha=1.0, press=0.0, hover=0.0, glyph=1.0, button=1.0, bar=1.0, dy=0.0, z=0.0):
-    """A to-do row of the app: checkbox, source mark, the task, and the seal dispatch button."""
+def scope_chip(c, L, alpha=1.0, dy=0.0, open_=0.0, flash=0.0):
+    """The select control on the row: the default answer, its tag, a chevron. open_ 0..1 is
+    the menu opening (the control looks pressed in); flash rings it once when the choice is
+    confirmed."""
+    if alpha <= 0:
+        return
+    l, t, r, b = CHIP
+    t, b = t + dy, b + dy
+    cy = (t + b) / 2
+    ui.surface(c, TH, l, t, r, b, fill_="selected" if open_ > 0.5 else "field", radius=ui.SMALL * K,
+               edge="outline", lw=mix(ui.RULE * K, 2.6, open_), alpha=alpha)
+    if flash > 0:
+        g = 1 - flash
+        c.drawRRect(rrect(l - 4 - 10 * g, t - 4 - 10 * g, r + 4 + 10 * g, b + 4 + 10 * g, ui.SMALL * K + 4 + 10 * g),
+                    stroke(TH["ink"], 2.6, alpha * flash))
+    size = 34.0
+    draw_text(c, L["scope"], size, l + 24, cy, weight=640, alpha=alpha, align=0)
+    x = l + 24 + text_w(L["scope"], size, 640) + 14
+    ui.tag(c, TH, L["scope_tag"], x, cy, size=21, fill_="well", color="secondary", weight=560, radius=4 * K,
+           pad=10, h=34, alpha=alpha)
+    c.save()
+    c.translate(r - 32, cy + 2)
+    c.scale(1.0, 1.0 - 2.0 * open_)                       # the chevron turns over as it opens
+    ui.glyph(c, "chevron", 0, 0, 30, TH["secondary"], alpha)
+    c.restore()
+
+
+def menu_row_y(i):
+    return MENU[1] + 12 + MENU_ROW * (i + 0.5)
+
+
+def scope_menu(c, L, alpha=1.0, hover=-1, chosen=0, grow=1.0):
+    """The open menu under the control: three answers, the default ticked."""
+    if alpha <= 0:
+        return
+    l, t, r, b = MENU
+    k = 0.94 + 0.06 * grow
+    c.save()
+    c.translate((l + r) / 2, t)
+    c.scale(k, k)
+    c.translate(-(l + r) / 2, -t)
+    sh = fill(T4, 0.16 * alpha)
+    sh.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 18.0))
+    c.drawRRect(rrect(l + 6, t + 14, r - 6, b + 10, ui.PANE * K), sh)
+    ui.surface(c, TH, l, t, r, b, fill_="surface", radius=ui.PANE * K, edge="outline", lw=ui.RULE * K,
+               alpha=alpha)
+    for i, (head, sub) in enumerate(L["scope_opts"]):
+        y = menu_row_y(i)
+        if i == hover:
+            c.drawRRect(rrect(l + 10, y - MENU_ROW / 2 + 4, r - 10, y + MENU_ROW / 2 - 4, ui.SMALL * K),
+                        fill(TH["selected"], alpha))
+        if i == chosen:
+            tick(c, l + 44, y, 10.5, TH["ink"], alpha, width=4.0)
+        draw_text(c, head, 34, l + 78, y - 13, weight=640, alpha=alpha, align=0)
+        draw_text(c, sub, 24, l + 78, y + 23, weight=500, color=TH["secondary"], alpha=alpha, align=0)
+        if i == 0:
+            ui.tag(c, TH, L["scope_tag"], r - 30, y - 13, size=20, fill_="well", color="secondary", weight=560,
+                   radius=4 * K, pad=9, h=32, alpha=alpha, align=1.0)
+        if i < len(L["scope_opts"]) - 1:
+            c.drawRect(rect(l + 78, y + MENU_ROW / 2, r - 24, y + MENU_ROW / 2 + ui.RULE * K), fill(TH["rule"], alpha))
+    c.restore()
+
+
+def task_row(c, L, alpha=1.0, press=0.0, hover=0.0, glyph=1.0, button=1.0, bar=1.0, dy=0.0, z=0.0,
+             chip_open=0.0, chip_flash=0.0):
+    """A to-do row of the app: checkbox, source mark, the task, its scope, and the seal
+    dispatch button."""
     if alpha <= 0:
         return
     k = L["k"]
@@ -181,7 +252,7 @@ def task_row(c, L, alpha=1.0, press=0.0, hover=0.0, glyph=1.0, button=1.0, bar=1
     c.restore()
     mark.draw_mark(c, l + 124, cy - 34, 68, alpha)
     title = L["task"]
-    size = fit_size(title, 40 * k, 950)
+    size = fit_size(title, 40 * k, CHIP[0] - 40 - (l + 222))
     draw_text(c, title, size, l + 222, cy - 26, weight=620, alpha=alpha, align=0)
     x = l + 222
     ui.glyph(c, "calendar", x + 16, cy + 36, 32, TH["secondary"], alpha)
@@ -189,6 +260,7 @@ def task_row(c, L, alpha=1.0, press=0.0, hover=0.0, glyph=1.0, button=1.0, bar=1
     x += 42 + text_w(L["task_due"], 28, 500) + 34
     ui.glyph(c, "people", x + 16, cy + 36, 32, TH["secondary"], alpha)
     draw_text(c, L["task_to"], 28, x + 42, cy + 36, weight=500, color=TH["secondary"], alpha=alpha, align=0)
+    scope_chip(c, L, alpha, dy=dy, open_=chip_open, flash=chip_flash)
     if button > 0:
         bx, by = BTN[0], BTN[1] + dy
         if hover > 0:
@@ -199,7 +271,9 @@ def task_row(c, L, alpha=1.0, press=0.0, hover=0.0, glyph=1.0, button=1.0, bar=1
     c.restore()
 
 
-def evidence(c, L, alpha=1.0, upto=8, dy=0.0, skip=(), z=0.0, lit=-1):
+def evidence(c, L, alpha=1.0, upto=8, dy=0.0, skip=(), z=0.0, t=None):
+    """The eight sources the task rests on. t (beats since the row began to fill) lets each
+    one drop into its place with a small squash and a settle, a quarter beat apart."""
     if alpha <= 0:
         return
     c.save()
@@ -209,16 +283,52 @@ def evidence(c, L, alpha=1.0, upto=8, dy=0.0, skip=(), z=0.0, lit=-1):
     for i, key in enumerate(so.ORDER[:upto]):
         if key in skip:
             continue
-        up = 10.0 if i == lit else 0.0
-        so.icon(c, key, evidence_x(i), EV_Y + dy - up, 52 * (1.12 if i == lit else 1.0), alpha=alpha, mono=1.0)
+        x, y, sx, sy, rot, a = evidence_x(i), EV_Y + dy, 1.0, 1.0, 0.0, alpha
+        if t is not None:
+            f = beat_f(t - 0.125 * i)
+            if f < 0:
+                continue
+            u = clamp(f / 9)                       # falls in from above, turning a little
+            y -= 46 * (1 - eo(u, 2.2)) ** 1.6
+            rot = (-14 if i % 2 else 12) * (1 - eo(u, 3))
+            a *= clamp(f / 3)
+            g = f - 9                              # lands: squash, then a damped settle
+            if g >= 0:
+                w = math.exp(-g / 5.5) * math.cos(g * 0.55)
+                sx, sy = 1 + 0.16 * w, 1 - 0.16 * w
+        c.save()
+        c.translate(x, y + 26 * (1 - sy))
+        c.rotate(rot)
+        c.scale(sx, sy)
+        so.icon(c, key, 0.0, 0.0, 52, alpha=a, mono=1.0)
+        c.restore()
     c.restore()
 
 
-def ask_lines(c, L, b, alpha=1.0, a_b=0.0, b_b=0.75, z=0.0):
+def ask_lines(c, L, b, alpha=1.0, a_b=0.0, b_b=0.75, z=0.0, hot_b=0.3):
+    """What it heard, with the hesitation itself in seal red and underlined; then the question."""
     k = L["k"]
     pr, pa = pop(b, a_b, 9)
-    draw_text(c, L["ask_a"], 52 * k, W / 2, mix(392, 232, z) + (1 - pr) * 12, weight=500, color=TH["secondary"],
-              alpha=pa * alpha)
+    s, hot = L["ask_a"], L["ask_hot"]
+    size = 56 * k
+    cy = mix(392, 232, z) + (1 - pr) * 12
+    if pa * alpha > 0:
+        plain, bold = text(s, size, 500), text(s, size, 640)        # CJK advances do not change with weight
+        i0 = s.index(hot)
+        i1 = i0 + len(hot)
+        l_, _, r_, _ = plain.ink
+        ox, oy = W / 2 - (l_ + r_) / 2, baseline_for(cy, size)
+        c.save()
+        c.translate(ox, oy)
+        a = pa * alpha
+        c.drawPath(plain.path(0, i0), fill(TH["secondary"], a))
+        c.drawPath(plain.path(i1), fill(TH["secondary"], a))
+        h = eo(clamp(beat_f(b - hot_b) / 10), 3)
+        c.drawPath(bold.path(i0, i1), fill(lerp_rgb(TH["secondary"], SEAL, h), a))
+        if h > 0:
+            x0, _, x1, y1 = bold.span(i0, i1)
+            c.drawRect(rect(x0, y1 + 10, x0 + (x1 - x0) * h, y1 + 16), fill(SEAL, a))
+        c.restore()
     pr, pa = pop(b, b_b, 9)
     size = fit_size(L["ask_b"], 78 * k, 1700, 640)
     draw_text(c, L["ask_b"], size, W / 2, mix(506, 346, z) + (1 - pr) * 14, weight=640, alpha=pa * alpha,
@@ -242,9 +352,43 @@ def pointer_at(b, glide_b, arrive_b, z=0.0):
     return mix(1480, bx + 10 * k, gp) + 60 * math.sin(gp * math.pi), mix(1130, by + 14 * k, gp), gp
 
 
-def s_ask(c, b, L, glide_b=4.4, arrive_b=7.5, task_b=2.4, ev_b=3.1, short=False, z=0.0, off=0.0):
-    """It does not guess. One line, one task, one button. z=1 is the closer framing the cut
-    lands on for the press; off is how much of the scene had already played."""
+# The hand at work, in beats of the ask: onto the control, open it, look at A and at B, keep
+# the default, then to the button. (beat, x, y) in the wide layout; it moves between keys.
+CHIP_AT = ((CHIP[0] + CHIP[2]) / 2 + 8, (CHIP[1] + CHIP[3]) / 2 + 10)
+POINT = [(2.85, 1500.0, 1150.0), (3.80, *CHIP_AT), (4.40, *CHIP_AT),
+         (4.62, 1300.0, menu_row_y(1) + 8), (4.86, 1300.0, menu_row_y(1) + 8),
+         (5.06, 1316.0, menu_row_y(2) + 8), (5.24, 1316.0, menu_row_y(2) + 8),
+         (5.46, 1290.0, menu_row_y(0) + 8), (5.90, 1290.0, menu_row_y(0) + 8),
+         (7.05, BTN[0] + 10, BTN[1] + 14)]
+OPEN_AT, KEEP_AT = 4.12, 5.62            # the two clicks: open the menu; keep the default
+
+
+def hand_at(t, z=0.0):
+    """(x, y, press) of the pointer at beat t of the ask, on stage in framing z."""
+    if t <= POINT[0][0]:
+        x, y = POINT[0][1:]
+    elif t >= POINT[-1][0]:
+        x, y = POINT[-1][1:]
+    else:
+        for (t0, x0, y0), (t1, x1, y1) in zip(POINT[:-1], POINT[1:]):
+            if t0 <= t < t1:
+                u = eio((t - t0) / (t1 - t0))
+                arc = 34 * math.sin(math.pi * u) if math.hypot(x1 - x0, y1 - y0) > 300 else 0.0
+                x, y = mix(x0, x1, u) + arc, mix(y0, y1, u)
+                break
+    press = 0.0
+    for at in (OPEN_AT, KEEP_AT):
+        f = beat_f(t - at)
+        if -3 < f < 6:
+            press = max(press, clamp(1 - abs(f) / 4))
+    sx, sy = lay(x, y, z)
+    return sx, sy, press
+
+
+def s_ask(c, b, L, task_b=2.0, ev_b=2.6, short=False, z=0.0, off=0.0, **_):
+    """It does not guess. What it heard, the question, one task with its scope preset to the
+    default answer (both), and the menu that lets you settle it otherwise. z=1 is the closer
+    framing the cut lands on; off is how much of the scene had already played."""
     _ground(c)
     t = b + off
     f = beat_f(b)
@@ -255,17 +399,31 @@ def s_ask(c, b, L, glide_b=4.4, arrive_b=7.5, task_b=2.4, ev_b=3.1, short=False,
     else:
         ask_lines(c, L, t, z=z)
     pr, pa = pop(t, task_b, 10)
-    x, y, gp = pointer_at(t, glide_b, arrive_b, z)
+    x, y, press = hand_at(t, z)
     kick = (1 - eo(clamp((f + 1) / 8), 3)) * (1.0 if off else 0.0)      # the punch-in settles
+    fo = beat_f(t - OPEN_AT)
+    fk = beat_f(t - KEEP_AT)
+    open_ = eo(clamp((fo + 1) / 7), 3) if fo >= -1 and fk < 0 else 0.0
+    shut = 1 - eo(clamp(fk / 6), 3) if fk >= 0 else 1.0
+    flash = clamp(1 - fk / 16) if 0 <= fk < 16 else 0.0
+    gb = (t - POINT[-2][0]) / (POINT[-1][0] - POINT[-2][0])
+    on_btn = clamp((gb - 0.92) / 0.08) if t > POINT[-2][0] else 0.0
+    er, ea = pop(t, ev_b, 10)
     if pa > 0:
         c.save()
         c.translate(W / 2, 640)
         c.scale(1 + 0.03 * kick, 1 + 0.03 * kick)
         c.translate(-W / 2, -640)
-        task_row(c, L, alpha=pa, hover=clamp((gp - 0.92) / 0.08), dy=(1 - pr) * 22, z=z)
+        task_row(c, L, alpha=pa, hover=on_btn, dy=(1 - pr) * 22, z=z, chip_open=open_ * shut, chip_flash=flash)
         c.restore()
-    er, ea = pop(t, ev_b, 10)
-    lit = int((t - 4.0) * 4) % 8 if (z > 0.5 and t >= 4.0 and not short) else -1
-    evidence(c, L, alpha=ea, upto=int(clamp((t - ev_b) * 4 + 0.999, 0, 1) * 8), dy=(1 - er) * 10, z=z, lit=lit)
-    if t >= glide_b:
-        pointer(c, x, y, scale=3.0)
+    evidence(c, L, alpha=ea, z=z, t=t - ev_b)
+    if fo >= -1 and shut > 0:
+        _, hy = lay(0, menu_row_y(0), z)
+        rows = [abs(y - lay(0, menu_row_y(i) + 8, z)[1]) for i in range(3)]
+        hover = min(range(3), key=lambda i: rows[i]) if t > POINT[2][0] + 0.12 else -1
+        c.save()
+        _push(c, z)
+        scope_menu(c, L, alpha=clamp((fo + 1) / 3) * shut, hover=hover, chosen=0, grow=open_ * shut)
+        c.restore()
+    if t >= POINT[0][0]:
+        pointer(c, x, y, scale=3.0, press=press)

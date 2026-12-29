@@ -12,8 +12,8 @@ owners. Nothing here is a capture of the product's interface.
   that no pixel of the surrounding interface is kept. The capture itself is no longer in the
   repository. Because the source is 60 px, the film never draws these larger than 64 px.
 
-`film/sources.py` draws every mark twice: as supplied (the eight apps in the opening, the world
-outside the product), and as a single-ink aizuri impression in which the mark's own luminance is
-mapped onto the film's four blues (from the moment a source is drawn into the product's context,
-and for the four agent badges). The second treatment keeps vermilion the only warm colour on
-screen; it is a film treatment, not how the app shows these icons.
+`film/sources.py` draws the eight app marks twice: as supplied (in the opening, the world outside
+the product), and as a single-ink aizuri impression in which the mark's own luminance is mapped
+onto the film's four blues (from the moment a source is drawn into the product's context). The
+second treatment is a film treatment, not how the app shows these icons. The four agent badges
+are always drawn in their supplied colours, on a small white-paper tile.

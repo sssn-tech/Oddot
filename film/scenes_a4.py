@@ -8,24 +8,86 @@ them is the gutter of the Work split.
 import math
 
 import numpy as np
+import skia
 
 import nature as na
 import plane
 import scenes_a3 as a3
 import scenes_work as sw
 import sources as so
-from core import (DAY, H, PAPER, SEAL, T1, T3, W, Headline, beat_f, clamp, ein, eio, eo, fill, mix,
-                  pointer, rect, rrect, seg, smooth, stroke)
+from core import (BEAT, DAY, FPS, H, PAPER, SEAL, T3, W, Headline, beat_f, clamp, ein, eio, eo, fill,
+                  mix, pointer, rect, rrect, seg, smooth, stroke)
 
-SIZE = 300.0
+SIZE = 190.0
 T_LENS = 6.5                       # the wings fill the frame (path time)
 T_OPEN = 7.0                       # the doors are fully open: Work
-KEYS = [(0.0, 0, 20, 1250), (1.2, 472, -118, 1500), (2.4, 453, -154, 1800),
-        (3.5, -297, -163, 1900), (4.6, -663, -52, 1700), (5.3, -470, 150, 1480),
-        (5.9, -120, 185, 900), (6.5, 0, -45, 168), (7.0, 0, -52, 128)]
-PATH = plane.Path3(KEYS)
-TOP_F, TOP_UP = np.array([0.0, -0.97, -0.24]), np.array([0.0, 0.24, -0.97])
-END_PX = SIZE * plane.F / 1250.0
+Z0 = 1250.0
+
+
+def _at(sx, sy, z):
+    """A camera-space point given as a place on the stage and a depth."""
+    return np.array([(sx - W / 2) * z / plane.F, (sy - H / 2) * z / plane.F, z])
+
+
+def _unit(v):
+    v = np.asarray(v, float)
+    return v / np.linalg.norm(v)
+
+
+def _bezier(p0, d0, p3, d3, k0, k3, n):
+    """n points of a cubic that leaves p0 along d0 and arrives at p3 along d3."""
+    span = float(np.linalg.norm(p3 - p0))
+    p1, p2 = p0 + d0 * span * k0, p3 - d3 * span * k3
+    return [(1 - s) ** 3 * p0 + 3 * (1 - s) ** 2 * s * p1 + 3 * (1 - s) * s * s * p2 + s ** 3 * p3
+            for s in np.linspace(0.0, 1.0, n)]
+
+
+# The route, in camera space. The camera looks down on the scene a little (UP is the world's up
+# as it sees it), so a plane in level flight shows the top of its wings. One long stroke: out to
+# the right and far away, round on a wide wing over at the far end (slow at the top of the climb,
+# as a paper plane is), a dive along the bottom that comes back big, up the left side, and over
+# the top while closing in all the way, so the turn to the lens is spread out. The last run comes
+# down at the lens from the top centre and passes just under it: the nose leads all the way, the
+# top of the wings fills the frame, and nothing ever pitches up.
+UP = np.array([0.0, -0.80, -0.60])
+_C = np.array([90.0, 70.0, 1950.0])                              # the loop: a tilted ellipse
+_E1, _E2 = _unit((1.0, 0.0, 0.45)), _unit((0.0, 1.0, -0.30))     # right side far, bottom near
+_A, _B = 880.0, 515.0
+LAUNCH = _at(W / 2, H / 2 + plane.F * 20 / Z0, Z0)                 # where the press leaves it
+# The last run steepens to 28 degrees on the stage (all but level, as the camera sees the world)
+# and passes 50 units under the lens. The pose where the nose is 90 units past it is the one
+# whose wings fill the frame: that is where the doors are cut from.
+LENS_DIR = _unit((0.0, math.sin(math.radians(28.0)), -math.cos(math.radians(28.0))))
+_LUP = _unit(UP - (UP @ LENS_DIR) * LENS_DIR)
+LENS = -_LUP * 50.0 - LENS_DIR * 100.0
+
+
+def _loop(th):
+    return _C + _A * math.cos(th) * _E1 + _B * math.sin(th) * _E2
+
+
+def _loop_dir(th):
+    return _unit(-_A * math.sin(th) * _E1 + _B * math.cos(th) * _E2)
+
+
+def _route():
+    t0, t1 = math.radians(-42.0), math.radians(138.0)
+    lead = _bezier(LAUNCH, _unit((1.0, -0.30, 0.75)), _loop(t0), _loop_dir(t0), 0.38, 0.38, 8)
+    loop = [_loop(th) for th in np.linspace(t0, t1, 22)]
+    over = [_at(*q) for q in [(300, 628, 1500), (318, 462, 1440), (400, 325, 1360), (548, 226, 1250),
+                              (730, 168, 1110), (875, 145, 940)]]
+    dive = [np.array(q) for q in [(0.0, -196.0, 715.0), (0.0, -102.0, 430.0)]]
+    return lead[:-1] + loop + over + dive + [LENS, LENS + LENS_DIR * 130.0, LENS + LENS_DIR * 560.0]
+
+
+ROUTE = _route()
+FLIGHT = plane.Flight(ROUTE, len(ROUTE) - 3,
+                      speed=[(0.0, 2.3), (0.35, 1.2), (0.9, 0.95), (1.4, 0.72), (1.9, 0.78), (2.6, 1.1),
+                             (3.6, 1.05), (4.3, 0.92), (5.0, 1.0), (5.8, 1.35), (6.5, 1.7), (7.0, 1.7)],
+                      t_lens=T_LENS, t_end=T_OPEN, up=UP, bank_max=math.radians(62.0), sigma=0.27,
+                      level=(5.8, 6.3))
+FACE_UP = np.array([0.0, 0.0, -1.0])                        # the dart on the button shows its top
+END_PX = SIZE * plane.F / Z0
 Z = 1.0                                                     # the press plays in the close framing
 BTN = a3.lay(a3.BTN[0], a3.BTN[1], Z)
 BTN_SIZE = a3.BTN_SIZE * a3.zoom(Z)
@@ -42,21 +104,19 @@ def _ground(c):
     c.clear(0xFF000000 | (PAPER[0] << 16) | (PAPER[1] << 8) | PAPER[2])
 
 
-def _kick(t):
-    """The launch is a kick, not a glide."""
-    return t + 0.42 * (1 - math.exp(-max(0.0, t) / 0.2)) * (1 - smooth(seg(t, 1.2, 3.2)))
-
-
 def pose_at(t):
-    """The flight path, turning top side to the lens for the final run."""
-    p, f, up, bank = PATH.pose(min(_kick(t), T_OPEN))
-    s = smooth(seg(t, 5.25, 6.15))
-    if s > 0:
-        f = f + (TOP_F - f) * s
-        f = f / np.linalg.norm(f)
-        up = up + (TOP_UP - up) * s
-        bank = bank * (1 - s)
-    return p, f, up, bank
+    """(position, forward, up, roll) of the plane at path time t. The nose is on the direction
+    of travel and the wings lean as the turn asks; just after the launch the dart, which left the
+    button showing its top to the lens, rolls into that attitude over a few frames."""
+    p, f, up = FLIGHT.pose(min(max(t, 0.0), T_OPEN))
+    w = smooth(seg(t, 0.0, 0.55))
+    if w < 1:
+        face = FACE_UP - (FACE_UP @ f) * f
+        face = face / np.linalg.norm(face)
+        up = face * (1 - w) + up * w
+        up = up - (up @ f) * f
+        up = up / np.linalg.norm(up)
+    return p, f, up, 0.0
 
 
 def tail_of(pos, fwd, up, bank=0.0):
@@ -82,7 +142,7 @@ def _history(t, span, n=90):
     return pts[:last], taus[:last]
 
 
-def trail(c, pts, alpha=1.0, color=SEAL, width=5.0):
+def trail(c, pts, alpha=1.0, color=SEAL, width=6.5):
     """A seal line down the wake, thinning as it ages."""
     if len(pts) < 3:
         return
@@ -91,7 +151,7 @@ def trail(c, pts, alpha=1.0, color=SEAL, width=5.0):
     n = len(xy)
     for i in range(n - 1):
         u = i / (n - 1)
-        w = max(0.8, width * float(k[i]) * (1 - u) ** 0.8)
+        w = max(1.6, width * float(k[i]) ** 0.7 * (1 - u) ** 0.8)
         a = alpha * (1 - u) ** 1.3
         if a <= 0.01:
             continue
@@ -121,20 +181,87 @@ def cargo(c, t, span=SPAN, intro=None, tail=None, night=False, scale=1.0, alpha=
         xy = plane.project(p[None])[0]
         k = plane.F / zc
         a = alpha
-        if intro is not None:           # still on its way from the row
-            b0 = 0.25 * i
-            u = eo(clamp(beat_f(intro - b0) / 13), 3.0)
+        sx = sy = 1.0
+        rot = 0.0
+        if intro is not None:           # still on its way from the row: one hop each
             x0, y0 = a3.lay(a3.evidence_x(i), a3.EV_Y, Z)
-            xy = np.array([mix(x0, xy[0], u), mix(y0, xy[1], u) - 60 * math.sin(math.pi * u)])
-            k = mix(52.0 * a3.zoom(Z) / 60.0, k, u)
-            hook = clamp(beat_f(intro - b0 - 0.2) / 9)
+            (x, y), k, sx, sy, rot, hook, sag = hop(i, beat_f(intro - HOP_B[i]), (x0, y0), tuple(xy),
+                                                    52.0 * a3.zoom(Z) / 54.0, k)
+            xy = np.array([x, y])
         else:
-            hook = 1.0
+            hook, sag = 1.0, 0.0
         if tail is not None and hook > 0 and pull < 0.999:
-            c.drawLine(float(xy[0]), float(xy[1]), float(mix(xy[0], tail[0], hook)),
-                       float(mix(xy[1], tail[1], hook)), stroke(SEAL, 2.0, 0.75 * a * (1 - pull) ** 0.5))
-        so.icon(c, key, float(xy[0]), float(xy[1]), 60.0 * k * scale, alpha=a, mono=1.0,
+            thread(c, xy, tail, hook, sag, 0.75 * a * (1 - pull) ** 0.5)
+        c.save()
+        c.translate(float(xy[0]), float(xy[1]))
+        c.rotate(rot)
+        c.scale(sx, sy)
+        so.icon(c, key, 0.0, 0.0, 54.0 * k * scale, alpha=a, mono=1.0,
                 edge=(196, 206, 197) if not night else (82, 113, 135))
+        c.restore()
+
+
+HOP_B = [0.25 * i for i in range(8)]       # beats after the hook-up starts that each source leaves the row
+HOP_WIND, HOP_AIR = 4.0, 15.0              # frames of wind-up, frames in the air
+HOP_LAND = [b + (HOP_WIND + HOP_AIR) / (BEAT * FPS) for b in HOP_B]   # beats each one lands (its sound)
+SPIN = [-16, 20, -22, 14, 18, -20, -360, 24]   # how far each one turns in the air (degrees); one goes all the way
+
+
+def hop(i, f, start, home, k0, k1):
+    """One source leaving the evidence row for its place by the plane, f frames after it
+    starts. It crouches, leaves on a high arc that also travels sideways, turns as it flies,
+    is stretched by its speed, lands with a squash and settles. Returns ((x, y), size factor,
+    scale x, scale y, rotation, hook 0..1, sag of the hook in px)."""
+    (x0, y0), (x1, y1) = start, home
+    if f < 0:
+        return (x0, y0), k0, 1.0, 1.0, 0.0, 0.0, 0.0
+    if f < HOP_WIND:                                   # wind-up: down and wide
+        w = math.sin(math.pi * 0.5 * f / HOP_WIND)
+        return (x0, y0 + 6 * w), k0, 1 + 0.12 * w, 1 - 0.18 * w, 0.0, 0.0, 0.0
+    g = f - HOP_WIND
+    if g < HOP_AIR:
+        lin = g / HOP_AIR
+        u = mix(lin, eio(lin), 0.35)
+        dx, dy = x1 - x0, y1 - y0
+        dist = math.hypot(dx, dy)
+        side = (1 if i % 2 else -1) * (40 + 0.18 * dist) if abs(dx) < 0.45 * dist else 0.0
+        cx = (x0 + x1) / 2 + side
+        cy = min(y0, y1) - (90 + 0.22 * dist)
+        x = (1 - u) ** 2 * x0 + 2 * u * (1 - u) * cx + u * u * x1
+        y = (1 - u) ** 2 * y0 + 2 * u * (1 - u) * cy + u * u * y1
+        vx = 2 * (1 - u) * (cx - x0) + 2 * u * (x1 - cx)
+        vy = 2 * (1 - u) * (cy - y0) + 2 * u * (y1 - cy)
+        speed = math.hypot(vx, vy) / max(1.0, dist)
+        st_ = 0.10 * clamp(speed / 2.0) * math.sin(math.pi * lin)
+        r = max(0.0, 1 - g / 2.5)                      # the crouch lets go over the first frames
+        rot = SPIN[i] * eio(lin) if abs(SPIN[i]) >= 360 else SPIN[i] * math.sin(math.pi * lin)
+        return (x, y + 6 * r), mix(k0, k1, u), 1 + 0.12 * r - st_ * 0.5, 1 - 0.18 * r + st_, rot, 0.0, 0.0
+    h = g - HOP_AIR                                    # landed: squash, then a damped settle
+    w = math.exp(-h / 4.5) * math.cos(h * 0.72)
+    hook = clamp((h - 1) / 6)
+    sag = 70.0 * (1 - eo(clamp((h - 1) / 16), 2.4))
+    return (x1, y1 + 4 * max(0.0, w)), k1, 1 + 0.14 * w, 1 - 0.16 * w, 0.0, hook, sag
+
+
+def thread(c, a, b, hook, sag, alpha):
+    """The seal line from a source to the plane's tail: cast from the tail, landing slack and
+    pulled taut."""
+    if alpha <= 0 or hook <= 0:
+        return
+    ax, ay, bx, by = float(a[0]), float(a[1]), float(b[0]), float(b[1])
+    mx, my = (ax + bx) / 2, (ay + by) / 2 + sag
+    path = skia.Path()
+    n = 24
+    pts = []
+    for j in range(n + 1):
+        u = j / n
+        pts.append(((1 - u) ** 2 * bx + 2 * u * (1 - u) * mx + u * u * ax,
+                    (1 - u) ** 2 * by + 2 * u * (1 - u) * my + u * u * ay))
+    m = max(2, int(round(hook * n)) + 1)
+    path.moveTo(*pts[0])
+    for q in pts[1:m]:
+        path.lineTo(*q)
+    c.drawPath(path, stroke(SEAL, 2.0, alpha, cap="round"))
 
 
 def _plane(c, t, **kw):
@@ -216,7 +343,8 @@ def view_a(c, L, t):
     pts, _ = _history(t, span)
     trail(c, pts)
     cargo(c, t, span)
-    world = _plane(c, t)
+    door = smooth(seg(t, T_LENS - 0.22, T_LENS))       # the wings take their ruling as they arrive
+    world = _plane(c, t, lattice=door, edge=1 - door)
     for tip in (plane.TIP_L, plane.TIP_R):          # two hairlines off the wingtips
         seg_ = [world[tip]]
         for tau in np.linspace(0.04, 0.42, 10):
@@ -249,8 +377,8 @@ def doors(c, L, t, behind):
             else:
                 c.clipRect(rect(W / 2 + gap, 0, W + 10, H), True)
             c.translate(sgn * gap, 0)
-            c.drawRect(rect(-200, 0, W + 200, H), fill(T1))
-            _plane(c, t, lattice=1.0, edge=0.0)
+            c.drawRect(rect(-200, 0, W + 200, H), fill(PAPER))    # the ground they flew over
+            _plane(c, T_LENS, lattice=1.0, edge=0.0)      # the wings as they filled the lens
             c.restore()
             x = W / 2 + sgn * gap
             c.drawRect(rect(x - 6, 0, x + 6, H), fill(PAPER))

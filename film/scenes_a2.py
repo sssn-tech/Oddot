@@ -17,8 +17,9 @@ import nature as na
 import sources as so
 import ui
 import voice
-from core import (BEAT, DAY, H, MONO, PAPER, SEAL, T4, W, Headline, beat_f, clamp, draw_text, eo,
-                  fill, land, lerp_rgb, mix, pop, rect, rrect, settle, smooth, stroke, text_w)
+from core import (BEAT, DAY, FPS, H, MONO, PAPER, SEAL, T4, W, Headline, beat_f, clamp, draw_text, eo,
+                  fill, land, lerp_rgb, mix, pop, rect, rrect, seg, settle, smooth, stroke, text,
+                  text_w)
 
 K = 2.4                                    # px per point in these shots
 CARD = (210.0, 236.0, 1710.0, 1004.0)
@@ -41,66 +42,7 @@ def _avatar(c, x, y, s, ini, a, on=False):
     draw_text(c, ini, s * 0.46, x, y, weight=600, color=PAPER if on else T4, alpha=a)
 
 
-# ---------------------------------------------------------------- what the transcript says
-def s_transcript(c, b, L, vb=0.0, short=False):
-    """Read as text, the sentence is an agreement."""
-    _ground(c)
-    k = L["k"]
-    sc, al = land(b, nframes=9, amount=0.035)
-    l, t, r, bt = CARD
-    c.save()
-    c.translate(W / 2, (t + bt) / 2)
-    c.scale(sc, sc)
-    c.translate(-W / 2, -(t + bt) / 2)
-    _card(c, CARD, al)
-    ui.register(c, l + 44, t + 40, scale=K, alpha=al, grow=clamp(beat_f(b) / 10 + 0.2))
-    so.icon(c, "zoom", l + 76, t + 106, 60, al)
-    draw_text(c, L["t_title"], 40, l + 124, t + 104, weight=620, alpha=al, align=0)
-    x = l + 124 + text_w(L["t_title"], 40, 620) + 22
-    ui.tag(c, TH, L["t_kind"], x, t + 106, size=25, alpha=al, radius=4 * K, pad=14, h=44)
-    c.drawRect(rect(l + 44, t + 156, r - 44, t + 156 + ui.RULE * K), fill(TH["rule"], al))
-    rows = L["t_rows"]
-    ys = (t + 250, t + 404, t + 566)
-    for i, (name, ini, tc, line) in enumerate(rows):
-        key = i == 1
-        y = ys[i]
-        a = al * (1.0 if key else 0.62)
-        if key:
-            ui.surface(c, TH, l + 32, y - 84, r - 32, y + 84, fill_="well", radius=ui.RADIUS * K,
-                       lw=ui.RULE * K, alpha=al)
-        _avatar(c, l + 92, y, 72 if key else 56, ini, a, on=key)
-        draw_text(c, name, 27, l + 150, y - (36 if key else 26), weight=560, color=TH["secondary"], alpha=a, align=0)
-        draw_text(c, tc, 22, l + 150 + text_w(name, 27, 560) + 18, y - (36 if key else 26) + 1, weight=400,
-                  color=TH["caption"], alpha=a, align=0, font=MONO)
-        size = 62 * k if key else 36 * k
-        tw = text_w(line, size, 620 if key else 480)
-        fit = min(1.0, (r - l - 230) / tw)
-        draw_text(c, line, size * fit, l + 150, y + (20 if key else 16), weight=620 if key else 480,
-                  color=TH["ink"] if key else TH["caption"], alpha=a, align=0)
-    pr, pa = pop(b, 0.4 if short else 2.0, 10)
-    if pa > 0:
-        s = L["t_verdict"]
-        w = text_w(s, 34, 600) + 110
-        x1, y = r - 52, bt - 62 + (1 - pr) * 12
-        ui.surface(c, TH, x1 - w, y - 34, x1, y + 34, fill_="field", radius=ui.SMALL * K, lw=ui.RULE * K,
-                   alpha=pa)
-        ui.check_disc(c, TH, x1 - w + 40, y, 19, alpha=pa, k=settle(pr))
-        draw_text(c, s, 34, x1 - w + 74, y, weight=600, color=TH["jade"], alpha=pa, align=0)
-    c.restore()
-    hl = [(g[0], 0.0) for g in L["t_head"]] if short else L["t_head"]
-    Headline(hl, 92 * k, HEAD_Y).draw(c, b)
-
-
-# ---------------------------------------------------------------- what the recording says
-WAVE_L, WAVE_R = 300.0, 1620.0
-WAVE_Y = 634.0
-HMAX = 116.0
-
-
-def _bx(i, w_r=WAVE_R):
-    return WAVE_L + (i + 0.5) * (w_r - WAVE_L) / voice.N
-
-
+# ---------------------------------------------------------------- the app's voice bar
 def voicebar(c, box, L, energy, phase, alpha=1.0, label=None, live=True):
     """The app's voice bar: a status tile, the word, four traces of the same wave."""
     l, t, r, bt = box
@@ -117,101 +59,239 @@ def voicebar(c, box, L, energy, phase, alpha=1.0, label=None, live=True):
     na.waves(c, x0, cy - 52, r - 40 - x0, 104, phase, energy, TH, alpha=alpha)
 
 
-def s_listen(c, b, L, vb=0.0, board_b=3.5, tone_b=2.2, short=False):
-    """The same sentence as sound. vb: beats of the recording already played when this cut
-    begins."""
+
+# ---------------------------------------------------------------- one page: text, then sound
+WAVE_L = 300.0
+WAVE_Y = 704.0
+HMAX = 92.0
+R_WIDE, R_SPLIT = CARD[2], 1330.0          # the card's right edge before / after the whiteboard
+OPEN_B = 3.5                               # the highlighted row opens into the recording
+TONE_B = 6.6
+BOARD_B = 7.3
+LINE = 52.0                                # the sentence, once it sits on the recording's clock
+
+
+def _clauses(c, b, L):
+    """One line, two clauses. The first holds the centre alone; when the second arrives it
+    moves aside into its place in the line and steps back."""
+    k = L["k"]
+    size = 84 * k
+    ga, gb = L["t_head"], L["listen"]
+    sa, sb = "".join(g[0] for g in ga), "".join(g[0] for g in gb)
+    full = Headline([(sa, 0.0), (sb, 0.0)], size, HEAD_Y)
+    la, _, ra, _ = full.t.span(0, len(sa))
+    b_in = gb[0][1]
+    u = eo(clamp(beat_f(b - b_in + 0.3) / 12), 3.0)
+    dx = (W / 2 - (la + ra) / 2 - full.ox) * (1 - u)        # centred alone -> its slot
+    dim = clamp(beat_f(b - b_in) / 6)
+    a0 = 0
+    for g, at in [(g[0], g[1]) for g in ga]:
+        f = (b - at) * BEAT * FPS
+        if f >= -0.5:
+            p = clamp((f + 1) / 8)
+            paint = fill(lerp_rgb(TH["ink"], TH["outline"], dim), clamp((f + 2.5) / 3.0))
+            if p < 1:
+                paint.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, (1 - p) * 4.0 + 0.01))
+            c.save()
+            c.translate(full.ox + dx, full.oy + (1 - eo(p, 4)) * 16)
+            c.drawPath(full.t.path(a0, a0 + len(g)), paint)
+            c.restore()
+        a0 += len(g)
+    for g, at in [(g[0], g[1]) for g in gb]:
+        f = (b - at) * BEAT * FPS
+        if f >= -0.5:
+            p = clamp((f + 1) / 8)
+            paint = fill(TH["ink"], clamp((f + 2.5) / 3.0))
+            if p < 1:
+                paint.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, (1 - p) * 4.0 + 0.01))
+            c.save()
+            c.translate(full.ox, full.oy + (1 - eo(p, 4)) * 16)
+            c.drawPath(full.t.path(a0, a0 + len(g)), paint)
+            c.restore()
+        a0 += len(g)
+
+
+def s_read(c, b, L, vb=0.0):
+    """One page, no cut. Read as text the sentence is an agreement; then its row opens into
+    the recording it was typed from, the sentence takes its places on the recording's clock,
+    and the pause the transcript had no room for is measured while it lasts.
+    vb: beats of the recording already played when the shot begins (negative: not yet)."""
     _ground(c)
     k = L["k"]
     lang = L["code"]
     v = voice.info(lang)
+    now = (vb + b) * BEAT                               # seconds into the recording
+    lvl = voice.level(lang, now)
     sc, al = land(b, nframes=9, amount=0.035)
-    now = (vb + b) * BEAT                              # seconds into the recording
-    bp, ba = pop(b, board_b, 9)                        # the whiteboard arrives beside it
+    u = smooth(seg(b, OPEN_B, OPEN_B + 0.75))           # the row opens
+    bp, ba = pop(b, BOARD_B, 9)                         # the whiteboard arrives beside it
     split = smooth(bp) if ba > 0 else 0.0
     l, t, r, bt = CARD
-    r1 = mix(r, 1218.0, split)
-    w_r = mix(WAVE_R, 1150.0, split)
+    r1 = mix(R_WIDE, R_SPLIT, split)
+    w_r = r1 - 68.0                                     # right end of the recording's time axis
+    span = v["span"]
+
+    def tx(sec):
+        return WAVE_L + sec / span * (w_r - WAVE_L)
+
+    c.save()
+    c.translate(W / 2, (t + bt) / 2)
+    c.scale(sc, sc)
+    c.translate(-W / 2, -(t + bt) / 2)
     _card(c, (l, t, r1, bt), al)
-    ui.register(c, l + 44, t + 40, scale=K, alpha=al)
-    lvl = voice.level(lang, now)
-    na.emblem(c, l + 86, t + 104, 46, 2.0 + b * BEAT * 1.2, TH, energy=clamp(lvl * 1.6), alpha=al)
-    title = f"{L['brand']} · {L['reading']}"
-    draw_text(c, title, 40, l + 150, t + 104, weight=620, alpha=al, align=0)
-    if split < 0.5:
-        x = l + 150 + text_w(title, 40, 620) + 24
-        so.icon(c, "zoom", x + 22, t + 106, 44, al * (1 - split * 2))
-        draw_text(c, "00:12:42", 24, x + 54, t + 107, weight=400, color=TH["caption"], alpha=al * (1 - split * 2),
-                  align=0, font=MONO)
+    ui.register(c, l + 44, t + 40, scale=K, alpha=al, grow=clamp(beat_f(b) / 10 + 0.2))
+    so.icon(c, "zoom", l + 76, t + 106, 60, al)
+    draw_text(c, L["t_title"], 40, l + 124, t + 104, weight=620, alpha=al, align=0)
+    x = l + 124 + text_w(L["t_title"], 40, 620) + 22
+    # the label of what is being read turns over: transcript -> raw audio
+    flip = seg(b, OPEN_B + 0.1, OPEN_B + 0.55)
+    kind, sy = (L["t_kind"], 1 - flip * 2) if flip < 0.5 else (L["reading"], flip * 2 - 1)
+    if sy > 0.02:
+        c.save()
+        c.translate(0, t + 106)
+        c.scale(1, sy)
+        c.translate(0, -(t + 106))
+        if flip < 0.5:
+            ui.tag(c, TH, kind, x, t + 106, size=25, alpha=al, radius=4 * K, pad=14, h=44)
+        else:
+            ui.tag(c, TH, kind, x, t + 106, size=25, alpha=al, radius=4 * K, pad=14, h=44, fill_="action",
+                   color="on_action", weight=600)
+        c.restore()
     c.drawRect(rect(l + 44, t + 156, r1 - 44, t + 156 + ui.RULE * K), fill(TH["rule"], al))
+    # ---- what the text concluded: it stays on the page, and is struck once the pause is known
+    pr, pa = pop(b, 2.0, 10)
+    if pa > 0:
+        s = L["t_verdict"]
+        w = text_w(s, 30, 600) + 96
+        x1, y = r1 - 52, t + 106 + (1 - pr) * 10
+        known = clamp((now - v["pause"][1]) / 0.20)
+        a_ = pa * al * (1 - 0.45 * known)
+        ui.surface(c, TH, x1 - w, y - 30, x1, y + 30, fill_="field", radius=ui.SMALL * K, lw=ui.RULE * K, alpha=a_)
+        ui.check_disc(c, TH, x1 - w + 34, y, 17, alpha=a_, k=settle(pr),
+                      color=lerp_rgb(TH["jade"], TH["outline"], known))
+        draw_text(c, s, 30, x1 - w + 64, y, weight=600, color=lerp_rgb(TH["jade"], TH["caption"], known), alpha=a_,
+                  align=0)
+        if known > 0:
+            c.drawRect(rect(x1 - w + 58, y - 2, x1 - w + 58 + (w - 80) * eo(known, 2.4), y + 2), fill(SEAL, pa * al))
+    # ---- the other two lines of the transcript step back as the row opens
+    rows = L["t_rows"]
+    ys = (t + 250, t + 404, t + 566)
+    for i in (0, 2):
+        name, ini, tc, line = rows[i]
+        a = al * 0.62 * (1 - smooth(seg(u, 0.0, 0.45)))
+        if a <= 0:
+            continue
+        y = ys[i] + (-26 if i == 0 else 30) * u
+        _avatar(c, l + 92, y, 56, ini, a)
+        draw_text(c, name, 27, l + 150, y - 26, weight=560, color=TH["secondary"], alpha=a, align=0)
+        draw_text(c, tc, 22, l + 150 + text_w(name, 27, 560) + 18, y - 25, weight=400, color=TH["caption"],
+                  alpha=a, align=0, font=MONO)
+        tw = text_w(line, 36 * k, 480)
+        draw_text(c, line, 36 * k * min(1.0, (r - l - 230) / tw), l + 150, y + 16, weight=480, color=TH["caption"],
+                  alpha=a, align=0)
+    # ---- the highlighted row, opening into the recording
+    name, ini, tc, line = rows[1]
+    y0 = ys[1]
+    wl, wr = l + 32, r1 - 32
+    wt, wb = mix(y0 - 84, t + 178, u), mix(y0 + 84, bt - 32, u)
+    ui.surface(c, TH, wl, wt, wr, wb, fill_="well", radius=ui.RADIUS * K, lw=ui.RULE * K, alpha=al)
+    ay = mix(y0, t + 226, u)
+    asz = mix(72, 52, u)
+    _avatar(c, l + 92, ay, asz, ini, al, on=True)
+    nx = mix(l + 150, l + 134, u)
+    ny = mix(y0 - 36, t + 226, u)
+    draw_text(c, name, 27, nx, ny, weight=560, color=TH["secondary"], alpha=al, align=0)
+    draw_text(c, tc, 22, nx + text_w(name, 27, 560) + 18, ny + 1, weight=400, color=TH["caption"], alpha=al,
+              align=0, font=MONO)
+    if u > 0:                                           # who is listening now
+        s = L["listening"]
+        ex = wr - 58
+        ea = al * seg(u, 0.7, 1.0)
+        na.emblem(c, ex, t + 226, 28, 2.0 + b * BEAT * 1.2, TH, energy=clamp(lvl * 1.6), alpha=ea)
+        draw_text(c, f"{L['brand']} · {s}", 26, ex - 44, t + 226, weight=560, color=TH["secondary"], alpha=ea,
+                  align=1)
+    # the sentence: one run of text, then two parts on the recording's clock
+    cut_at = L["t_cut"]
+    pa_, pb_ = line[:cut_at], line[cut_at:]
+    size0 = 62 * k
+    fit = min(1.0, (r - l - 230) / text_w(line, size0, 620))
+    size0 *= fit
+    size = mix(size0, LINE, u)
+    xa0 = l + 150
+    xb0 = xa0 + text(pa_, size0, 620).width
+    xa = mix(xa0, WAVE_L, u)
+    xb = mix(xb0, tx(v["pause"][1]), u)
+    ty = mix(y0 + 20, t + 308, u)
+    draw_text(c, pa_, size, xa, ty, weight=620, color=TH["ink"], alpha=al, align=0)
+    draw_text(c, pb_, size, xb, ty, weight=620, color=TH["ink"], alpha=al, align=0)
     # ---- the recording itself: its envelope, bar by bar
-    n = voice.N
-    edge = clamp(now / v["span"]) * n
-    p0, p1 = v["pause"][0] / v["span"] * n, v["pause"][1] / v["span"] * n
-    bw = (w_r - WAVE_L) / n * 0.56
-
-    def bx(i):
-        return WAVE_L + (i + 0.5) * (w_r - WAVE_L) / n
-
-    for i in range(n):
-        e = float(v["env"][i])
-        live = 1 + 0.18 * math.sin(b * 9.0 + i * 1.7) * (e > 0.1) * (abs(i - edge) < 3)
-        hh = max(bw / 2, HMAX * e * live)
-        on = clamp(edge - i + 0.5)
-        ink = ui.heat(TH, e if e > 0.1 else 0.2)
-        rgb = lerp_rgb(TH["selected"], ink if e > 0.1 else TH["celadon"], on)
-        c.drawRRect(rrect(bx(i) - bw / 2, WAVE_Y - hh, bx(i) + bw / 2, WAVE_Y + hh, bw / 2), fill(rgb, al))
-    if now < v["span"]:
-        x = WAVE_L + edge * (w_r - WAVE_L) / n
-        c.drawRect(rect(x - 2, WAVE_Y - HMAX - 34, x + 2, WAVE_Y + HMAX + 34), fill(SEAL, al))
-        c.drawRect(rect(x - 8, WAVE_Y - HMAX - 46, x + 8, WAVE_Y - HMAX - 30), fill(SEAL, al))
-    # ---- the pause, measured while it lasts
-    if now > v["pause"][0]:
-        heard = min(now, v["pause"][1]) - v["pause"][0]
-        done = now >= v["pause"][1]
-        x0 = WAVE_L + p0 * (w_r - WAVE_L) / n + 4
-        x1 = WAVE_L + min(edge, p1) * (w_r - WAVE_L) / n - 4
-        if x1 > x0 + 6:
-            y = WAVE_Y + 84
-            pen = stroke(SEAL, 4.0, al, cap="square")
-            path = skia.Path()
-            path.moveTo(x0, y - 16)
-            path.lineTo(x0, y)
-            path.lineTo(x1, y)
-            path.lineTo(x1, y - 16)
-            c.drawPath(path, pen)
-            s = L["pause"].format(f"{heard:.1f}")
-            lock = settle(clamp((now - v["pause"][1]) / 0.16)) if done else 0.0
-            size = 38 * (1 + 0.10 * (1 - lock) * done)
-            cx = max(x0 + 150, (x0 + WAVE_L + p1 * (w_r - WAVE_L) / n) / 2)
-            ui.tag(c, TH, s, cx, y + 56, size=size, fill_="surface", color=SEAL, weight=640, align=0.5,
-                   radius=ui.SMALL * K, pad=22, h=66, edge=SEAL, alpha=al)
-    # ---- the tone of what follows
-    tr, ta = pop(b, tone_b, 10)
-    if ta > 0 and len(v["runs"]) > 2:
-        a0 = v["runs"][2][0] / v["span"] * n
-        a1 = v["runs"][-1][1] / v["span"] * n
-        x0, x1 = WAVE_L + a0 * (w_r - WAVE_L) / n, WAVE_L + a1 * (w_r - WAVE_L) / n
-        y = WAVE_Y - HMAX - 30
-        c.drawRect(rect(x0, y, x0 + (x1 - x0) * eo(tr, 3), y + 4), fill(TH["ink"], ta * al))
-        ui.tag(c, TH, L["tone"], (x0 + x1) / 2, y - 46 - (1 - tr) * 10, size=32, fill_="action", color="on_action",
-               weight=600, align=0.5, radius=ui.SMALL * K, pad=20, h=60, alpha=ta * al)
-    voicebar(c, (l + 36, bt - 124, r1 - 36, bt - 28), L, clamp(lvl * 1.8), 1.0 + (vb + b) * BEAT * 5.0, al)
+    if u > 0:
+        n = voice.N
+        edge = clamp(now / span) * n
+        bw = (w_r - WAVE_L) / n * 0.56
+        for i in range(n):
+            g = eo(seg(b, OPEN_B + 0.10 + 0.005 * i, OPEN_B + 0.50 + 0.005 * i), 3.0)
+            if g <= 0:
+                continue
+            e = float(v["env"][i])
+            live = 1 + 0.18 * math.sin(b * 9.0 + i * 1.7) * (e > 0.1) * (abs(i - edge) < 3)
+            hh = max(bw / 2, HMAX * e * live * g)
+            on = clamp(edge - i + 0.5)
+            ink = ui.heat(TH, e if e > 0.1 else 0.2)
+            rgb = lerp_rgb(TH["selected"] if e > 0.1 else TH["rule"], ink if e > 0.1 else TH["celadon"], on)
+            bx = WAVE_L + (i + 0.5) * (w_r - WAVE_L) / n
+            c.drawRRect(rrect(bx - bw / 2, WAVE_Y - hh, bx + bw / 2, WAVE_Y + hh, bw / 2), fill(rgb, al))
+        if 0 <= now < span:
+            x = tx(now)
+            c.drawRect(rect(x - 2, WAVE_Y - (HMAX + 6) * u, x + 2, WAVE_Y + (HMAX + 20) * u), fill(SEAL, al * u))
+            c.drawRect(rect(x - 8, WAVE_Y - (HMAX + 6) * u - 14, x + 8, WAVE_Y - (HMAX + 6) * u + 2),
+                       fill(SEAL, al * u))
+        # ---- the pause, measured while it lasts
+        yb = WAVE_Y + HMAX + 34
+        if now > v["pause"][0]:
+            heard = min(now, v["pause"][1]) - v["pause"][0]
+            done = now >= v["pause"][1]
+            x0 = tx(v["pause"][0]) + 4
+            x1 = tx(min(now, v["pause"][1])) - 4
+            if x1 > x0 + 6:
+                pen = stroke(SEAL, 4.0, al * u, cap="square")
+                path = skia.Path()
+                path.moveTo(x0, yb - 16)
+                path.lineTo(x0, yb)
+                path.lineTo(x1, yb)
+                path.lineTo(x1, yb - 16)
+                c.drawPath(path, pen)
+                s = L["pause"].format(f"{heard:.1f}")
+                lock = settle(clamp((now - v["pause"][1]) / 0.16)) if done else 0.0
+                size_ = 38 * (1 + 0.10 * (1 - lock) * done)
+                cx = (tx(v["pause"][0]) + tx(v["pause"][1])) / 2
+                ui.tag(c, TH, s, cx, yb + 58, size=size_, fill_="surface", color=SEAL, weight=640, align=0.5,
+                       radius=ui.SMALL * K, pad=22, h=64, edge=SEAL, alpha=al * u)
+        # ---- the tone of what follows
+        tr, ta = pop(b, TONE_B, 10)
+        if ta > 0 and len(v["runs"]) > 1:
+            x0, x1 = tx(v["runs"][1][0]), tx(v["runs"][-1][1])
+            c.drawRect(rect(x0, yb - 2, x0 + (x1 - x0) * eo(tr, 3), yb + 2), fill(TH["ink"], ta * al))
+            ui.tag(c, TH, L["tone"], (x0 + x1) / 2, yb + 58 + (1 - tr) * 10, size=32, fill_="action",
+                   color="on_action", weight=600, align=0.5, radius=ui.SMALL * K, pad=20, h=64, alpha=ta * al)
     # ---- the second medium: the whiteboard photo, read at the same time
     if ba > 0:
-        x0 = mix(W + 40, 1218.0 + ui.GUTTER * K, split)
-        box = (x0, t, x0 + (r - 1218.0 - ui.GUTTER * K), bt)
+        x0 = mix(W + 40, R_SPLIT + ui.GUTTER * K, split)
+        box = (x0, t, x0 + (r - R_SPLIT - ui.GUTTER * K), bt)
         _card(c, box, ba)
-        ui.register(c, box[0] + 40, t + 40, scale=K, alpha=ba)
-        so.icon(c, "wechat", box[0] + 70, t + 106, 56, ba)
-        draw_text(c, L["src"]["wechat"][0], 36, box[0] + 112, t + 104, weight=620, alpha=ba, align=0)
-        c.drawRect(rect(box[0] + 40, t + 156, box[2] - 40, t + 156 + ui.RULE * K), fill(TH["rule"], ba))
-        ui.surface(c, TH, box[0] + 40, t + 186, box[2] - 40, bt - 140, fill_="field", radius=ui.RADIUS * K,
+        ui.register(c, box[0] + 34, t + 40, scale=K, alpha=ba)
+        so.icon(c, "wechat", box[0] + 62, t + 106, 54, ba)
+        draw_text(c, L["src"]["wechat"][0], 34, box[0] + 102, t + 104, weight=620, alpha=ba, align=0)
+        c.drawRect(rect(box[0] + 34, t + 156, box[2] - 34, t + 156 + ui.RULE * K), fill(TH["rule"], ba))
+        ui.surface(c, TH, box[0] + 34, t + 186, box[2] - 34, bt - 132, fill_="field", radius=ui.RADIUS * K,
                    lw=ui.RULE * K, alpha=ba)
-        fr.sketch(c, (box[0] + box[2]) / 2 - 110, t + 216, 220, 392, a=ba, draw=clamp(beat_f(b - board_b) / 14))
-        ui.tag(c, TH, L["whiteboard"], (box[0] + box[2]) / 2, bt - 78, size=28, fill_="selected", color="ink",
-               weight=600, align=0.5, radius=ui.SMALL * K, pad=16, h=54, alpha=ba)
-    hl = [(g[0], 0.0) for g in L["listen"]] if short else L["listen"]
-    Headline(hl, 92 * k, HEAD_Y).draw(c, b)
+        fr.sketch(c, (box[0] + box[2]) / 2 - 104, t + 220, 208, 372, a=ba, draw=clamp(beat_f(b - BOARD_B) / 14))
+        s = L["whiteboard"]
+        size_ = min(26.0, 26.0 * (box[2] - box[0] - 100) / text_w(s, 26, 600))
+        ui.tag(c, TH, s, (box[0] + box[2]) / 2, bt - 76, size=size_, fill_="selected", color="ink",
+               weight=600, align=0.5, radius=ui.SMALL * K, pad=14, h=52, alpha=ba)
+    c.restore()
+    _clauses(c, b, L)
 
 
 # ---------------------------------------------------------------- what it meant

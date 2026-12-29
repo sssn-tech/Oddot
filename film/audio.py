@@ -8,8 +8,10 @@ All foley is synthesized here from noise and short sweeps; nothing else is sampl
 The bed is assembled sample by sample rather than with a stock cut, because three things in it
 are the film: the vacuum under the raw voice, the tape stop on the half beat where the lid
 comes down, and the return of the same bar at full tempo on the frame the private cloud takes
-over. The master is levelled with one linear gain (and a peak limiter only if a peak needs
-it), so the silences stay silent.
+over. For the ending the score steps back (8 dB down and dulled) and a synthesized drum carries
+the folds, the dot and the mark; the same drum, far off, is under the first frame. The master
+is levelled with one linear gain (and a peak limiter only if a peak needs it), so the silences
+stay silent.
 
   python audio.py --cut main --lang zh --picture work/x.picture.mp4 --out ../deliverables/x.mp4
 """
@@ -27,9 +29,15 @@ from scipy import signal
 from scipy.io import wavfile
 from scipy.ndimage import minimum_filter1d, uniform_filter1d
 
+import scenes_a1 as a1
+import scenes_a2 as a2
+import scenes_a3 as a3
+import scenes_a4 as a4
+import scenes_a5 as a5
+import scenes_a6 as a6
 import timeline as tl
 import voice
-from core import BEAT, FPS, ROOT, beat_frame, st
+from core import BEAT, FPS, ROOT, beat_frame, beat_s, st
 
 RATE = 48000
 MUSIC = str(ROOT / "audio/src/kv-arena.mp3")
@@ -37,7 +45,7 @@ KICK0 = 0.0490        # source time of the first downbeat's transient
 PRE = 0.002           # every segment starts this far ahead of its beat, under a 2 ms fade-in
 SFX = ROOT / "work/sfx"
 TAPE = 0.62           # seconds the platter takes to stop
-VOICE_DB = -5.0       # peak of the voice before the master
+VOICE_DB = -6.5       # peak of the voice before the master (about -20.7 LUFS on its own)
 LUFS = -14.5
 CEILING = -1.9        # dBTP allowed before the encoder
 
@@ -110,24 +118,9 @@ def bed_main(seconds):
     _lay(bus, 32 * B, src_t(30), 28 * B)                               # three bars of build, the drop
     _lay(bus, 60 * B, src_t(45), (tl.CUT_B - 60) * B, fade_out=0.0005)  # ...cut on the half beat
     _tape_stop(bus, tl.CUT_B * B, src_t(45, 1 + tl.CUT_B - 60))
-    _lay(bus, tl.RESUME_B * B, src_t(45, 3), (83 - tl.RESUME_B) * B)   # the same bar, at full speed
-    _lay(bus, 83 * B, src_t(54), seconds - 83 * B + PRE, fade_out=0.5)  # morning, the last chord
-    return bus
-
-
-def bed_social(seconds):
-    n = round(seconds * RATE)
-    bus = np.zeros((n, 2))
-    B = BEAT
-    _lay(bus, 0.0, src_t(21), 6 * B)
-    _lay(bus, 6 * B, src_t(25), 3 * B)
-    _vacuum(bus, 6 * B, 8.0 * B, 9 * B, depth_db=-10.0)
-    _lay(bus, 9 * B, src_t(32, 3), 2 * B)
-    _lay(bus, 11 * B, src_t(33), (tl.S_CUT_B - 11) * B, fade_out=0.0005)
-    _tape_stop(bus, tl.S_CUT_B * B, src_t(33, 1 + tl.S_CUT_B - 11), dur=0.5)
-    _lay(bus, tl.S_RESUME_B * B, src_t(34, 2), (23.5 - tl.S_RESUME_B) * B)
-    _lay(bus, 23.5 * B, src_t(55, 3), 2 * B)
-    _lay(bus, 25.5 * B, src_t(56, 3), seconds - 25.5 * B + PRE, fade_out=0.25)
+    back, dawn = beat_s(tl.RESUME_B), beat_s(tl.DAWN_B)                # on a frame boundary from here on
+    _lay(bus, back, src_t(45, 3), dawn - back)                         # the same bar, at full speed
+    _lay(bus, dawn, src_t(54), seconds - dawn + PRE, fade_out=0.5)     # morning, the last chord
     return bus
 
 
@@ -232,6 +225,23 @@ def synth():
     f = 2600 * np.exp(-t / 0.07) + 160
     out["suck"] = (_band(rng.standard_normal(n), 300, 5000) * np.exp(-t / 0.06)
                    + 0.5 * np.sin(2 * np.pi * np.cumsum(f) / RATE) * _env(n, 0.002, 0.05))
+    n = int(0.9 * RATE)                        # taiko: a big drum, hit once, in a hall
+    t = np.arange(n) / RATE
+    noise = rng.standard_normal(n)
+    f = 50 + 74 * np.exp(-t / 0.035)
+    out["taiko"] = (np.sin(2 * np.pi * np.cumsum(f) / RATE) * _env(n, 0.0015, 0.20)
+                    + 0.30 * np.sin(2 * np.pi * np.cumsum(f * 2.31) / RATE) * _env(n, 0.001, 0.05)
+                    + 0.42 * _band(noise, 160, 1600) * _env(n, 0.0004, 0.022)
+                    + 0.10 * _band(noise, 90, 700) * _env(n, 0.012, 0.30))
+    n = int(1.8 * RATE)                        # taiko_big: the same drum, struck to be the dot
+    t = np.arange(n) / RATE
+    noise = rng.standard_normal(n)
+    f = 42 + 80 * np.exp(-t / 0.05)
+    out["taiko_big"] = (np.sin(2 * np.pi * np.cumsum(f) / RATE) * _env(n, 0.002, 0.42)
+                        + 0.55 * np.sin(2 * np.pi * 31 * t) * _env(n, 0.02, 0.55)
+                        + 0.26 * np.sin(2 * np.pi * np.cumsum(f * 2.31) / RATE) * _env(n, 0.001, 0.07)
+                        + 0.50 * _band(noise, 140, 1500) * _env(n, 0.0005, 0.03)
+                        + 0.14 * _band(noise, 80, 600) * _env(n, 0.02, 0.60))
     SFX.mkdir(parents=True, exist_ok=True)
     for name, x in out.items():
         x = x / np.max(np.abs(x)) * 0.9
@@ -249,10 +259,10 @@ def synth():
 
 HIT = {"tick": 0.5, "pop": 1.5, "whoosh": 420.0, "thump": 4.0, "air": 250.0, "shimmer": 30.0, "riser": 994.0,
        "boom": 5.0, "slice": 1.5, "stamp": 2.0, "fold": 63.0, "heart": 8.0, "lid": 0.6, "shing": 3.0,
-       "rush": 1195.0, "suck": 1.0}
+       "rush": 1195.0, "suck": 1.0, "taiko": 2.0, "taiko_big": 2.5}
 LEN = {"tick": 0.05, "pop": 0.11, "whoosh": 0.62, "thump": 0.3, "air": 0.5, "shimmer": 1.4, "riser": 1.0,
        "boom": 0.6, "slice": 0.34, "stamp": 0.30, "fold": 0.20, "heart": 0.42, "lid": 0.15, "shing": 0.55,
-       "rush": 1.2, "suck": 0.28}
+       "rush": 1.2, "suck": 0.28, "taiko": 0.9, "taiko_big": 1.8}
 
 
 def cue(name, beat, db, action, pan=0.0, speed=1.0, frame=None):
@@ -261,18 +271,26 @@ def cue(name, beat, db, action, pan=0.0, speed=1.0, frame=None):
                   pan=float(np.clip(pan, -1, 1)), speed=speed)
 
 
+VOICE_LP = 450.0     # Hz: above this the words are gone; the pitch, the timing and the pause stay
+
+
 def voice_file(lang):
-    """The supplied muffled stem (pause set to 1.80 s) in a small room."""
+    """The supplied stem (pause set to 1.80 s), heard as if through a meeting-room door: what
+    remains is the pitch of the voice, its timing and the pause, not the words. The words are
+    on screen; they are not meant to be followed by ear (the stem is synthetic and the film
+    does not want its artefacts heard)."""
     sr, x = voice.stem(lang)
     assert sr == RATE
-    x = signal.sosfilt(signal.butter(2, [110, 2600], "bandpass", fs=RATE, output="sos"), x, axis=0)
+    x = signal.sosfilt(signal.butter(2, [90, 2600], "bandpass", fs=RATE, output="sos"), x, axis=0)
+    x = signal.sosfiltfilt(signal.butter(4, VOICE_LP, "low", fs=RATE, output="sos"), x, axis=0)
     rng = np.random.default_rng(3)
-    n = int(0.22 * RATE)
-    tail = rng.standard_normal((n, 2)) * np.exp(-np.arange(n) / (0.05 * RATE))[:, None]
-    tail[: int(0.012 * RATE)] = 0
+    n = int(0.6 * RATE)
+    tail = rng.standard_normal((n, 2)) * np.exp(-np.arange(n) / (0.11 * RATE))[:, None]
+    tail[: int(0.018 * RATE)] = 0
+    tail = signal.sosfilt(signal.butter(2, 900, "low", fs=RATE, output="sos"), tail, axis=0)
     tail /= np.sqrt((tail ** 2).sum(0))
     wet = np.stack([signal.fftconvolve(x[:, ch], tail[:, ch])[: len(x)] for ch in (0, 1)], 1)
-    y = x + 0.22 * wet
+    y = x + 0.34 * wet
     y[-int(0.25 * RATE):] *= np.linspace(1, 0, int(0.25 * RATE))[:, None]
     y = y / np.abs(y).max() * 0.9
     out = SFX / f"voice-{lang}.wav"
@@ -285,9 +303,15 @@ def voice_file(lang):
 def cues_main(lang):
     q = []
     v = voice.info(lang)
-    for i, b in enumerate((0, 2, 4, 5, 6, 7, 8, 8.5)):          # eight cuts through the frame
-        q.append(cue("slice" if i else "pop", b, -15 if i else -13, f"source {i + 1} cut in",
-                     pan=(-0.2, 0.35, 0.4, -0.4, -0.15, 0.3, 0.45, -0.3)[i], speed=1 + 0.05 * i))
+    # the sheet opens: the same drum the dot will be struck with, far off; four light flaps
+    q.append(cue("taiko", 0, -17, "a folded sheet", speed=1.04))
+    for j, b in enumerate(a6.OPEN_LAND):
+        q.append(cue("fold", b, -15 - 0.6 * j, f"the sheet opens {j + 1}", pan=(0.15, 0.45, 0.35, -0.45)[j],
+                     speed=1.32 + 0.05 * j))
+    q.append(cue("pop", a1.OPENED + 0.25, -17, "the message under the photo", pan=-0.2))
+    for i, b in enumerate((3, 4, 5, 6, 7, 8, 8.5)):            # seven cuts through the frame
+        q.append(cue("slice", b, -15, f"source {i + 2} cut in",
+                     pan=(0.35, 0.4, -0.4, -0.15, 0.3, 0.45, -0.3)[i], speed=1.05 + 0.05 * i))
     for i in range(4):
         q.append(cue("tick", 10 + 0.5 * i, -13, f"macro cut {i + 1}", speed=1.3 + 0.08 * i))
     q += [cue("thump", 12, -9, "the gutter opens"), cue("thump", 14, -11, "no one can")]
@@ -297,9 +321,11 @@ def cues_main(lang):
     q += [cue("suck", 16, -12, "the music is pulled out"),
           st.Cue(str(SFX / "room.wav"), beat_frame(16), 0.0, 0.0, 6.2, -27.0, "room tone", tail=0.8),
           cue("tick", 18, -17, "reads as agreed"),
-          cue("pop", 16.25 + v["pause"][1] / BEAT, -15, "the pause, measured", pan=-0.25),
-          cue("pop", 22.2, -17, "the tone, marked", pan=0.15, speed=1.15),
-          cue("whoosh", 23.5 + 0.2, -19, "the whiteboard beside it", pan=0.4, speed=1.3),
+          cue("air", 16 + a2.OPEN_B + 0.3, -20, "the row opens into the recording", speed=1.5),
+          cue("pop", 20, -17, "listen to it", speed=0.9),
+          cue("pop", tl.VOICE_AT + v["pause"][1] / BEAT, -15, "the pause, measured", pan=-0.25),
+          cue("pop", 16 + a2.TONE_B, -17, "the tone, marked", pan=0.15, speed=1.15),
+          cue("whoosh", 16 + a2.BOARD_B + 0.2, -19, "the whiteboard beside it", pan=0.4, speed=1.3),
           cue("thump", 25, -10, "what it meant"), cue("tick", 26, -15, "still unresolved"),
           cue("pop", 28, -16, "not just transcription"), cue("pop", 29, -17, "real understanding", speed=0.9)]
     q.append(cue("whoosh", 32.15, -15, "through the lens", pan=-0.3))
@@ -307,12 +333,22 @@ def cues_main(lang):
         q.append(cue("tick", 32 + 0.14 * i + 0.95, -15, f"clue {i + 1} in its place", speed=1 + 0.05 * i,
                      pan=-0.45 if i % 2 == 0 else -0.05))
     q += [cue("pop", 32.5, -15, "the deadline", pan=0.4), cue("stamp", 34.5, -14, "what is still open", pan=0.4),
-          cue("pop", 36, -14, "it asks"), cue("tick", 36.75, -15, "the question"),
-          cue("pop", 38.4, -14, "one task"), cue("tick", 39.1, -17, "its evidence"),
-          cue("thump", 40, -12, "closer"), cue("riser", 44, -11, "towards the press")]
+          cue("pop", 36, -14, "it asks"), cue("slice", 36.3, -22, "the hesitation, underlined", speed=1.25),
+          cue("tick", 36.75, -15, "the question"),
+          cue("pop", 38.0, -14, "one task"), cue("tick", 38.6, -17, "its evidence"),
+          cue("thump", 40, -12, "closer"),
+          cue("tick", 36 + a3.OPEN_AT, -13, "the scope menu opens", pan=0.25),
+          cue("pop", 36 + a3.OPEN_AT + 0.06, -18, "three answers", pan=0.25, speed=1.1),
+          cue("tick", 36 + a3.POINT[3][0], -23, "do A?", pan=0.2, speed=1.2),
+          cue("tick", 36 + a3.POINT[5][0], -23, "do B?", pan=0.2, speed=1.25),
+          cue("tick", 36 + a3.KEEP_AT, -13, "keep both", pan=0.25),
+          cue("pop", 36 + a3.KEEP_AT + 0.06, -18, "the menu closes", pan=0.25, speed=0.95),
+          cue("riser", 44, -11, "towards the press")]
     q += [cue("stamp", 44, -8, "the seal button, pressed", pan=0.35), cue("boom", 44, -13, "the press")]
     for i in range(8):
-        q.append(cue("tick", 45 + 0.25 * i + 0.3, -15, f"source {i + 1} hooks on", speed=0.95 + 0.06 * i,
+        q.append(cue("pop", 45 + a4.HOP_B[i], -21, f"source {i + 1} leaves the row", speed=1.25 + 0.04 * i,
+                     pan=(-0.4, 0.4, -0.3, 0.3, -0.2, 0.2, -0.5, 0.5)[i]))
+        q.append(cue("tick", 45 + a4.HOP_LAND[i], -15, f"source {i + 1} lands and hooks on", speed=0.95 + 0.06 * i,
                      pan=(-0.4, 0.4, -0.3, 0.3, -0.2, 0.2, -0.5, 0.5)[i]))
     q += [cue("boom", 48, -9, "launch"), cue("whoosh", 51.25, -8, "through the lens", speed=0.72),
           cue("slice", 51.31, -10, "the wings part on the gutter"), cue("thump", 52, -12, "Work"),
@@ -326,86 +362,78 @@ def cues_main(lang):
           cue("thump", 60, -11, "test")]
     for i in range(6):
         q.append(cue("tick", 60 + 0.25 * i, -13, f"test {i + 1} passes", speed=1.2 + 0.05 * i, pan=-0.3 + 0.1 * i))
-    # ---- off the grid: the lid, the dark, the way out
-    c0 = beat_frame(tl.CUT_B)
+    # ---- off the grid: the lid, the click, the way out
+    c0, k = beat_frame(tl.CUT_B), tl.SHUT_F
     q += [cue("suck", 0, -13, "the lens pulls back", frame=c0 + 1),
+          cue("tick", 0, -20, "fingers on the lid", frame=c0 + round(a5.T_TOUCH * FPS), speed=0.6),
           cue("heart", 0, -13, "a heartbeat", frame=c0 + round(0.62 * FPS)),
-          cue("heart", 0, -14, "a heartbeat", frame=c0 + round(1.30 * FPS), speed=0.94),
-          cue("heart", 0, -15, "a heartbeat", frame=c0 + round(1.92 * FPS), speed=0.88),
-          cue("lid", 0, -8, "the lid shuts", frame=beat_frame(tl.BLACK_B)),
-          cue("shing", 0, -12, "a line of seal red", frame=beat_frame(tl.ESC_B) + 1),
-          cue("whoosh", 0, -13, "the plane leaves", frame=beat_frame(tl.ESC_B) + round(0.62 * FPS), pan=0.2,
-              speed=0.85),
-          cue("rush", tl.RESUME_B, -14, "the night air", speed=0.52),
-          cue("rush", tl.RESUME_B, -10, "down the hall")]
+          cue("lid", 0, -8, "the lid shuts", frame=k),
+          cue("shing", 0, -12, "a line of seal red", frame=k + 1),
+          cue("whoosh", 0, -12, "the plane is out and up", frame=k + round(0.30 * FPS), pan=0.15, speed=1.1),
+          cue("air", 0, -18, "over the night, turning for the node", frame=k + round(0.70 * FPS), pan=0.25, speed=0.8),
+          cue("whoosh", 0, -15, "through the node", frame=k + round(1.08 * FPS), pan=0.05, speed=1.2),
+          cue("rush", tl.RESUME_B, -15, "the night air", speed=0.90),
+          cue("rush", tl.RESUME_B, -10, "down the hall", speed=1.3)]
     q += [cue("boom", tl.RESUME_B, -10, "the bar comes back")]
     for i in range(6):
         q.append(cue("tick", tl.RESUME_B + 0.25 * i, -13, f"test {i + 7} passes", speed=1.5 + 0.05 * i,
                      pan=0.1 * i))
-    q += [cue("pop", 74.5, -13, "all twelve"), cue("thump", 75, -11, "acceptance"),
-          cue("stamp", 75, -14, "Demo A accepted", pan=-0.2), cue("stamp", 76, -14, "Demo B accepted", pan=0.2),
-          cue("thump", 78, -12, "everything done"), cue("thump", 79, -12, "ready"),
-          cue("air", 83, -17, "morning"), cue("pop", 83, -14, "Demo A", pan=-0.3),
-          cue("pop", 83.25, -14, "Demo B", pan=0.3, speed=1.1), cue("tick", 84, -16, "steps"),
-          cue("tick", 84.5, -16, "tests", speed=1.1),
-          cue("pop", 85, -14, "Demo A, in use", pan=-0.2), cue("pop", 87, -14, "Demo B, in use", pan=0.2, speed=1.1),
-          cue("pop", 89, -15, "the last call is yours")]
-    for j in range(5):
-        q.append(cue("tick", 85 + 0.4 * j + 0.05, -21, f"tap A{j + 1}", pan=-0.25, speed=0.9))
-        q.append(cue("tick", 87 + 0.4 * j + 0.05, -21, f"tap B{j + 1}", pan=0.25, speed=1.0))
-    for i in range(4):                                          # each fold lighter and quicker
-        q.append(cue("fold", 91 + i, -8 - 1.5 * i, f"fold {i + 1}: 1/{2 ** (i + 1)}",
+    R, D = tl.RESUME_B, tl.DAWN_B
+    q += [cue("pop", R + 1.5, -13, "all twelve"), cue("thump", R + 2, -11, "acceptance"),
+          cue("stamp", R + 2, -14, "Demo A accepted", pan=-0.2), cue("stamp", R + 3, -14, "Demo B accepted", pan=0.2),
+          cue("thump", R + 5, -12, "everything done"), cue("thump", R + 6, -12, "ready"),
+          cue("air", D, -17, "morning"), cue("pop", D, -14, "Demo A", pan=-0.3),
+          cue("pop", D + 0.25, -14, "Demo B", pan=0.3, speed=1.1), cue("tick", D + 0.75, -16, "steps"),
+          cue("tick", D + 1.0, -16, "time", speed=1.1), cue("tick", D + 1.25, -17, "verified", speed=1.2),
+          cue("pop", D + 2, -14, "Demo A, in use", pan=-0.2), cue("pop", D + 3.5, -14, "Demo B, in use", pan=0.2, speed=1.1),
+          cue("stamp", tl.PICK_B, -8, "the click: Demo B is chosen", pan=0.3),
+          cue("tick", tl.PICK_B, -12, "the click", pan=0.3, speed=0.8),
+          cue("thump", D + 6, -13, "the choice is made")]
+    for j in range(1, 4):
+        q.append(cue("tick", D + 2 + 0.4 * j + 0.05, -21, f"tap A{j + 1}", pan=-0.25, speed=0.9))
+    q.append(cue("tick", D + 3.5 + 0.4 + 0.05, -21, "tap B2", pan=0.25))
+    for i in range(4):                     # each fold lighter and quicker, each drum heavier and lower
+        q.append(cue("fold", D + 8 + i, -10 - 1.5 * i, f"fold {i + 1}: 1/{2 ** (i + 1)}",
                      pan=(-0.45, 0.35, 0.45, 0.15)[i], speed=1.0 + 0.19 * i))
-    q += [cue("stamp", tl.DOT_B, -7, "the dot", pan=0.2), cue("shimmer", tl.DOT_B, -20, "the dot")]
+        q.append(cue("taiko", D + 8 + i, -10 + 0.8 * i, f"drum {i + 1}", pan=(-0.12, 0.08, 0.12, 0.04)[i],
+                     speed=1.06 - 0.05 * i))
+    q += [cue("taiko_big", tl.DOT_B, -4, "the dot: the drum"), cue("stamp", tl.DOT_B, -9, "the dot", pan=0.2),
+          cue("shimmer", tl.DOT_B, -22, "the dot"),
+          cue("taiko", 0, -9, "the mark appears", frame=tl.MORPH_F, speed=0.94),
+          cue("shimmer", 0, -21, "the name", frame=tl.MORPH_F + 6)]
     f, seconds = voice_file(lang)
     q.append(st.Cue(f, beat_frame(tl.VOICE_AT), 0.0, 0.0, seconds, VOICE_DB, "muffled voice", tail=0.2))
     return q
 
 
-def cues_social(lang):
-    q = []
-    for i, b in enumerate((0, 1, 2, 2.5, 3, 3.5, 4, 4.25)):
-        q.append(cue("slice" if i else "pop", b, -15 if i else -13, f"source {i + 1} cut in",
-                     pan=(-0.2, 0.35, 0.4, -0.4, -0.15, 0.3, 0.45, -0.3)[i], speed=1 + 0.05 * i))
-    q += [cue("thump", 4.5, -9, "the gutter opens"), cue("pop", 5, -17, "panels trade places", pan=-0.4),
-          cue("pop", 5.5, -17, "panels trade places", pan=0.4, speed=1.1),
-          cue("suck", 6, -12, "the music is pulled out"),
-          st.Cue(str(SFX / "room.wav"), beat_frame(6), 0.0, 0.0, 1.6, -27.0, "room tone", tail=0.4),
-          cue("pop", 6.25, -16, "the tone, marked", pan=0.15), cue("thump", 7.5, -10, "what it meant"),
-          cue("tick", 8, -15, "still unresolved"), cue("pop", 9, -14, "it asks"),
-          cue("riser", 11, -12, "towards the press"),
-          cue("stamp", 11, -8, "the seal button, pressed", pan=0.35), cue("boom", 12, -9, "launch"),
-          cue("whoosh", 13.83, -9, "through the lens", speed=0.9), cue("thump", 14, -12, "Work"),
-          cue("thump", 14.5, -11, "test")]
-    for i in range(4):
-        q.append(cue("tick", 14.5 + 0.25 * i, -13, f"test {i + 3} passes", speed=1.2 + 0.07 * i))
-    c0 = beat_frame(tl.S_CUT_B)
-    q += [cue("heart", 0, -13, "a heartbeat", frame=c0 + round(0.50 * FPS)),
-          cue("lid", 0, -8, "the lid shuts", frame=beat_frame(tl.S_BLACK_B)),
-          cue("shing", 0, -12, "a line of seal red", frame=beat_frame(tl.S_ESC_B) + 1),
-          cue("rush", tl.S_RESUME_B, -10, "down the hall"), cue("boom", tl.S_RESUME_B, -10, "the bar comes back")]
-    for i in range(6):
-        q.append(cue("tick", tl.S_RESUME_B + 0.25 * i, -13, f"test {i + 7} passes", speed=1.5 + 0.05 * i))
-    q += [cue("air", 23.5, -17, "morning"), cue("pop", 23.5, -14, "Demo A", pan=-0.3),
-          cue("pop", 23.75, -14, "Demo B", pan=0.3, speed=1.1)]
-    for i in range(4):
-        q.append(cue("fold", 25.5 + 0.5 * i, -8 - 1.5 * i, f"fold {i + 1}: 1/{2 ** (i + 1)}",
-                     pan=(-0.45, 0.35, 0.45, 0.15)[i], speed=1.0 + 0.19 * i))
-    q += [cue("stamp", tl.S_DOT_B, -7, "the dot", pan=0.2), cue("shimmer", tl.S_DOT_B, -20, "the dot")]
-    f, seconds = voice_file(lang)
-    a = tl.s_voice_lead(lang)
-    q.append(st.Cue(f, beat_frame(tl.S_VOICE_AT), a * 1000, a, min(1.5, seconds - a), VOICE_DB - 1,
-                    "muffled voice (the phrase after the pause)", tail=0.3))
-    return q
-
-
 # ---------------------------------------------------------------- mix and master
+END_DUCK_DB = -8.0    # the score under the folds and the mark: the drums carry the ending
+END_DUCK_LP = 1800.0  # Hz: and it is dulled, so the strokes of the drum stand clear of it
+
+
+def duck_ending(bus):
+    """From just before the first flap lifts to the end, the score steps back and goes dull."""
+    t0 = beat_s(tl.FOLD_B) - 0.12
+    a = int(t0 * RATE)
+    if a >= len(bus):
+        return bus
+    x = bus[a:]
+    lp = signal.sosfiltfilt(signal.butter(2, END_DUCK_LP, "low", fs=RATE, output="sos"), x, axis=0)
+    t = np.arange(len(x)) / RATE
+    u = np.clip(t / 0.40, 0, 1)
+    u = u * u * (3 - 2 * u)
+    g = 10 ** (END_DUCK_DB * u / 20)
+    bus[a:] = (x * (1 - 0.6 * u)[:, None] + lp * (0.6 * u)[:, None]) * g[:, None]
+    return bus
+
+
 def mix(seconds, bed, cues):
     """Bed at a fixed working level, every cue at its own peak. No fades but the bed's own."""
     n = round(seconds * RATE)
     bus = np.array(bed, dtype="f8", copy=True)
     loud = np.sqrt(np.mean(bus[np.abs(bus).max(1) > 1e-4] ** 2))
     bus *= 10 ** (-16 / 20) / loud                       # the sounding parts of the bed at -16 dB RMS
+    bus = duck_ending(bus)
     for c in cues:
         y, hit = c.sound(fps=FPS)
         k = round((c.frame / FPS - hit) * RATE)
@@ -479,8 +507,8 @@ def mux(picture, output, bus):
 def build(name, lang="zh"):
     synth()
     seconds = tl.cut(name, lang)[1]
-    bed = bed_main(seconds) if name == "main" else bed_social(seconds)
-    cues = cues_main(lang) if name == "main" else cues_social(lang)
+    bed = bed_main(seconds)
+    cues = cues_main(lang)
     total = round(seconds * FPS)
     cues = [c for c in cues if 0 <= c.frame < total]
     return seconds, bed, cues

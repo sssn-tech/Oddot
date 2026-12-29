@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+files=$(git ls-files --cached -- ':(icase)*.mp4')
+if [ -n "$files" ]; then
+    printf '%s\n' 'Keep MP4 renders local. Remove these paths from the index before committing.' "$files" >&2
+    exit 1
+fi

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Measure each delivered file from its decoded streams and print one JSON record per film.
+"""Measure a delivered file from its decoded streams and print one JSON record per file.
 Exits 1 if a file misses the delivery spec (see check())."""
 import json
 import re
@@ -76,8 +76,7 @@ def probe(path):
 def check(r):
     """What a record misses of the delivery spec: 1920x1080 square pixels, 60 fps, H.264
     yuv420p Rec.709 tv, AAC 48 kHz stereo starting with the picture, -15 to -14 LUFS, true
-    peak under -1 dBTP, a last picture that stands exactly still for 1.2 to 1.5 s, and
-    exactly 900 frames for the 15 s film."""
+    peak under -1 dBTP, and a last picture that stands exactly still for 1.2 to 1.5 s."""
     bad = []
     want = {"size": "1920x1080", "pixel_aspect": "1:1", "fps": "60/1",
             "video": "h264 yuv420p bt709/bt709/bt709 tv", "audio": "aac 48000 Hz 2ch"}
@@ -90,8 +89,8 @@ def check(r):
         bad.append(f'true peak {r["true_peak_dbtp"]} dBTP')
     if not 1.2 <= r["still_exact_seconds"] <= 1.5:
         bad.append(f'the last picture stands still for {r["still_exact_seconds"]} s')
-    if "15s" in r["file"] and r["frames_decoded"] != 900:
-        bad.append(f'{r["frames_decoded"]} frames, not 900')
+    if abs(r["frames_decoded"] / 60.0 - r["seconds"]) > 0.02:
+        bad.append(f'{r["frames_decoded"]} frames in {r["seconds"]} s is not 60 fps throughout')
     return bad
 
 

@@ -25,6 +25,7 @@ BEAT = 60.0 / BPM
 INTER = str(ROOT / "fonts/inter/InterVariable.ttf")
 NOTO = str(ROOT / "fonts/NotoSansSC-VF.ttf")
 MONO = str(ROOT / "fonts/DejaVuSansMono.ttf")
+HAND = str(ROOT / "fonts/LongCang-Regular.ttf")   # marker handwriting on the whiteboard only
 
 # ---------------------------------------------------------------- palette
 def _hex(v):
@@ -81,9 +82,24 @@ def beat_f(b):
     return b * BEAT * FPS
 
 
+_GRID = [float("inf"), 0.0]
+
+
+def set_grid(from_beat, shift):
+    """From this beat on the grid of the score sits `shift` seconds later. The film uses it
+    once: when the music comes back after the lid it restarts on a frame boundary, so the
+    first drum and the first frame of the private cloud begin at the same instant."""
+    _GRID[0], _GRID[1] = from_beat, shift
+
+
+def beat_s(b):
+    """The time a beat falls on, in seconds."""
+    return b * BEAT + (_GRID[1] if b >= _GRID[0] - 1e-9 else 0.0)
+
+
 def beat_frame(b):
     """The whole frame a beat falls on. Cuts and sound cues are both placed with this."""
-    return round(b * BEAT * FPS)
+    return round(beat_s(b) * FPS)
 
 
 def warp(b, at, knots):
